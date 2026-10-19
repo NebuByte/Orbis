@@ -92,7 +92,8 @@ what changed, where, and when. Any key, click or mouse movement brings you back.
   (Windows, Program Files, AppData...). Changes apply at once, without a re-scan.
 - **Other screens.** With more screens connected, F11 shows them as they are arranged: click the ones that
   should get Orbis's panels (a large preview of what you point at, today's activity, the PC's health and the
-  news, under the same starry sky) while the main screen keeps the globe. Orbis remembers the choice for
+  news, under the same starry sky) while the main screen keeps the globe. Click a screen again, or TURN OFF on
+  that screen, to take Orbis off it; Shift+F11 shows the screens again. Orbis remembers the choice for
   those screens; in a window it is one screen only. Any size, resolution, arrangement or portrait screen;
   with several, they share the panels out. The screen saver covers every screen.
 - **Live activity.** When a file changes, its folder lights up.

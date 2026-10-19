@@ -172,6 +172,62 @@ pub fn start(app: AppHandle) {
     });
 }
 
+// ---------------------------------------------------------------- real sizes
+// The chooser draws the screens at their real size (a 16" laptop with many pixels is still smaller
+// than a 27" monitor). Every monitor tells Windows its size in its EDID; Windows keeps that under the
+// monitor's device key in the registry.
+#[repr(C)]
+struct DisplayDevice {
+    cb: u32,
+    name: [u16; 32],
+    string: [u16; 128],
+    flags: u32,
+    id: [u16; 128],
+    key: [u16; 128],
+}
+#[link(name = "user32")]
+extern "system" {
+    fn EnumDisplayDevicesW(device: *const u16, num: u32, dd: *mut DisplayDevice, flags: u32) -> i32;
+}
+const EDD_GET_DEVICE_INTERFACE_NAME: u32 = 1;
+/// the screen's visible width and height in millimetres, as its EDID says
+fn edid_mm(m: &Monitor) -> Option<(u32, u32)> {
+    let name: Vec<u16> = m.name()?.encode_utf16().chain(Some(0)).collect();
+    let mut dd = DisplayDevice { cb: std::mem::size_of::<DisplayDevice>() as u32, name: [0; 32], string: [0; 128], flags: 0, id: [0; 128], key: [0; 128] };
+    if unsafe { EnumDisplayDevicesW(name.as_ptr(), 0, &mut dd, EDD_GET_DEVICE_INTERFACE_NAME) } == 0 {
+        return None;
+    }
+    // \?\DISPLAY#BOE0A9C#4&2f4c7b1b&0&UID8388688#{e6f07b5f-...} -> Enum\DISPLAY\BOE0A9C\4&2f4c7b1b&0&UID8388688
+    let id = String::from_utf16_lossy(&dd.id[..dd.id.iter().position(|&c| c == 0).unwrap_or(dd.id.len())]);
+    let parts: Vec<&str> = id.split('#').collect();
+    if parts.len() < 3 {
+        return None;
+    }
+    let key = format!(r"SYSTEM\CurrentControlSet\Enum\DISPLAY\{}\{}\Device Parameters", parts[1], parts[2]);
+    let edid: Vec<u8> = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE).open_subkey(key).ok()?.get_raw_value("EDID").ok()?.bytes;
+    if edid.len() < 128 {
+        return None;
+    }
+    // the first detailed timing block says it in millimetres; the basic block only in whole centimetres
+    let (w, h) = ((edid[66] as u32) | ((edid[68] as u32 & 0xF0) << 4), (edid[67] as u32) | ((edid[68] as u32 & 0x0F) << 8));
+    if w >= 100 && h >= 60 {
+        return Some((w, h));
+    }
+    let (w, h) = (edid[21] as u32 * 10, edid[22] as u32 * 10);
+    (w >= 100 && h >= 60).then_some((w, h))
+}
+/// real size in millimetres, matched to how the screen is turned (an EDID describes it in landscape);
+/// without an EDID, a guess from the pixels and Windows' scaling (Windows scales to about 96 dots an inch)
+fn size_mm(m: &Monitor) -> (u32, u32, bool) {
+    let (pw, ph) = (m.size().width, m.size().height);
+    if let Some((a, b)) = edid_mm(m) {
+        let (w, h) = if (pw >= ph) == (a >= b) { (a, b) } else { (b, a) };
+        return (w, h, true);
+    }
+    let k = 25.4 / 96.0 / m.scale_factor();
+    ((pw as f64 * k) as u32, (ph as f64 * k) as u32, false)
+}
+
 #[derive(Serialize)]
 pub struct Screen {
     pub id: String,
@@ -180,6 +236,10 @@ pub struct Screen {
     pub w: u32,
     pub h: u32,
     pub scale: f64,
+    /// real size in millimetres (exact: from the monitor itself; otherwise a guess)
+    pub mm_w: u32,
+    pub mm_h: u32,
+    pub exact: bool,
     /// Orbis's own screen (the globe)
     pub main: bool,
     pub on: bool,
@@ -200,8 +260,12 @@ pub fn screens(app: AppHandle) -> Screens {
         chosen: chosen.is_some(),
         list: all
             .iter()
-            .map(|m| Screen {
+            .map(|m| (m, size_mm(m)))
+            .map(|(m, (mm_w, mm_h, exact))| Screen {
                 id: sid(m),
+                mm_w,
+                mm_h,
+                exact,
                 x: m.position().x,
                 y: m.position().y,
                 w: m.size().width,
@@ -231,6 +295,12 @@ pub fn closed(app: &AppHandle, w: &tauri::Window) {
         on.retain(|id| id != &sid(&m));
     }
     let _ = crate::update_settings(serde_json::json!({ "screens": map }), app.clone());
+}
+
+/// The TURN OFF button on another screen: Orbis leaves that screen (for this set of screens).
+#[tauri::command]
+pub fn companion_off(window: tauri::Window, app: AppHandle) {
+    closed(&app, &window);
 }
 
 /// Typing on another screen goes to the main screen's search box.

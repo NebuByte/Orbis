@@ -15,16 +15,15 @@
     <span>ORBIS</span>
   </div>
   <div class="cclock"><b id="clock">--:--</b><span id="date"></span></div>
-  <div class="cnote" id="cnote">SECOND SCREEN</div>
+  <div class="cside"><span class="cnote" id="cnote">OTHER SCREEN</span><button type="button" class="coff" id="coff" title="Orbis leaves this screen (Shift+F11 on the main screen chooses again)">TURN OFF</button></div>
 </header>
 
 <main class="cgrid">
   <section class="card health" aria-labelledby="hH">
     <h2 id="hH">SYSTEM HEALTH</h2>
     <div class="sv-big" id="gbig"></div>
-    <div class="sv-spark"><svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><polygon/><polyline/></svg><span>PROCESSOR · LAST 2 MINUTES</span></div>
-    <div class="sv-lbl" id="glbl">DRIVES</div>
-    <div class="sv-small" id="gsmall"></div>
+    <div class="sv-spark"><svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><polygon/><polyline/></svg><span id="sparkLbl">PROCESSOR · LAST 2 MINUTES</span></div>
+    <div class="hdrv"><div class="sv-lbl" id="glbl">DRIVES</div><div class="sv-small" id="gsmall"></div></div>
     <div class="sv-meta" id="facts"></div>
   </section>
 

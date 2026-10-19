@@ -1589,7 +1589,7 @@ fn main() {
             news::news, news::check_feed, news::open_link, preview::preview_text, preview::preview_office, folder_items, activity, reclaim_report, recycle_items, drag_out, answer,
             workspaces::workspaces, workspaces::save_workspace, workspaces::delete_workspace, workspaces::open_workspace, scope_options, check_folder, status, base_graph, search, describe, describe_warm, reindex_docs, details, open_item, reveal_item,
             vscode_item, rebuild, apps_search, apps_top, app_icons, pin_app, run_command, set_autostart, launch_app, sys_stats, set_kiosk, set_theme, quit_app, system_profile, install_engine, update_settings, exit_saver, start_saver,
-            voice::voice_status, voice::voice_hear, voice::voice_warm, voice::voice_install, companion::companion_type, companion::screens, companion::set_screens,
+            voice::voice_status, voice::voice_hear, voice::voice_warm, voice::voice_install, companion::companion_type, companion::screens, companion::set_screens, companion::companion_off,
             win_minimize, win_toggle_maximize, win_hide
         ])
         .build(tauri::generate_context!())

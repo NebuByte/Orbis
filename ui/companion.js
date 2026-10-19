@@ -76,7 +76,10 @@ async function tickStats() {
   setGauge('mem', mem, Math.round(mem * 100) + '%', `${fmt(s.mem_used)} of ${fmt(s.mem_total)}`, mem > .9);
   for (const d of s.drives) { const u = d.total ? 1 - d.free / d.total : 0; setGauge('d' + d.name, u, Math.round(u * 100) + '%', fmt(d.free) + ' free', u > .9); }
   if (s.battery != null) setGauge('pwr', s.battery / 100, s.battery + '%', s.charging ? 'plugged in' : 'on battery', s.battery < 20 && !s.charging);
-  const pts = cpuHist.length > 1 ? cpuHist.map((v, i) => `${(i / (cpuHist.length - 1) * 100).toFixed(1)},${(40 - v / 100 * 38).toFixed(1)}`).join(' ') : '';
+  // the scale follows the load (0-25%, 0-50% or 0-100%), so a quiet PC still shows its detail
+  const top = Math.max(...cpuHist), scale = top <= 20 ? 25 : top <= 42 ? 50 : 100;
+  $('sparkLbl').textContent = `PROCESSOR · LAST 2 MINUTES · 0–${scale}%`;
+  const pts = cpuHist.length > 1 ? cpuHist.map((v, i) => `${(i / (cpuHist.length - 1) * 100).toFixed(1)},${(40 - Math.min(v, scale) / scale * 38).toFixed(1)}`).join(' ') : '';
   const sp = document.querySelector('.health .sv-spark svg');
   if (pts) { sp.querySelector('polyline').setAttribute('points', pts); sp.querySelector('polygon').setAttribute('points', `0,40 ${pts} 100,40`); }
   $('facts').textContent = `UP ${upFor(s.uptime).toUpperCase()}`;
@@ -183,6 +186,7 @@ function setRole(r) {
 setRole(role);
 window.__TAURI__.webviewWindow.getCurrentWebviewWindow().listen('companion-role', e => setRole(e.payload));
 listen('orbis-focus', e => showFocus(e.payload || null));
+$('coff').onclick = () => invoke('companion_off').catch(() => {});
 listen('orbis-theme', e => applyTheme(e.payload));
 listen('saver', e => setSaver(!!e.payload));
 listen('prefs-changed', () => loadStatus());

@@ -926,19 +926,46 @@ const dirOf = (s, m) => {
   const h = Math.abs(dx) > m.w / 4 ? (dx < 0 ? 'left' : 'right') : '', v = Math.abs(dy) > m.h / 4 ? (dy < 0 ? 'above' : 'below') : '';
   return [v, h].filter(Boolean).join(' & ') || 'overlapping';
 };
+// the screens at their real size (millimetres, from each monitor), on the sides Windows has them: a
+// 16" laptop with more pixels still looks smaller than a 27" monitor
+function realLayout(L, main) {
+  const gap = 14, boxes = L.map(s => ({ s, w: s.mm_w, h: s.mm_h, x: 0, y: 0 })), M = boxes.find(b => b.s === main);
+  const kx = M.w / main.w, ky = M.h / main.h;                 // along a shared edge, offsets in the main screen's scale
+  const side = s => s.x + s.w <= main.x ? 'left' : s.x >= main.x + main.w ? 'right' : s.y + s.h <= main.y ? 'above' : s.y >= main.y + main.h ? 'below' : 'over';
+  const placed = { left: [], right: [], above: [], below: [], over: [] };
+  const near = s => Math.max(main.x - (s.x + s.w), s.x - (main.x + main.w), main.y - (s.y + s.h), s.y - (main.y + main.h));
+  for (const b of boxes.filter(b => b !== M).sort((a, c) => near(a.s) - near(c.s))) {
+    const d = side(b.s), row = placed[d];
+    if (d === 'left' || d === 'right' || d === 'over') {
+      b.y = (b.s.y - main.y) * ky;
+      // further out than a screen already on this side (and beside it, not above or below it): go past it
+      const past = row.filter(o => b.s.y < o.s.y + o.s.h && b.s.y + b.s.h > o.s.y);
+      const edge = d === 'left' ? Math.min(0, ...past.map(o => o.x)) : Math.max(M.w, ...past.map(o => o.x + o.w));
+      b.x = d === 'left' ? edge - gap - b.w : edge + gap;
+    } else {
+      b.x = (b.s.x - main.x) * kx;
+      const past = row.filter(o => b.s.x < o.s.x + o.s.w && b.s.x + b.s.w > o.s.x);
+      const edge = d === 'above' ? Math.min(0, ...past.map(o => o.y)) : Math.max(M.h, ...past.map(o => o.y + o.h));
+      b.y = d === 'above' ? edge - gap - b.h : edge + gap;
+    }
+    row.push(b);
+  }
+  return boxes;
+}
+const inches = s => `${s.exact ? '' : '≈'}${Math.round(Math.hypot(s.mm_w, s.mm_h) / 25.4)}"`;
 function renderScreens() {
-  const L = scr.list, main = L.find(s => s.main) || L[0];
-  const minX = Math.min(...L.map(s => s.x)), minY = Math.min(...L.map(s => s.y));
-  const spanX = Math.max(...L.map(s => s.x + s.w)) - minX, spanY = Math.max(...L.map(s => s.y + s.h)) - minY;
-  const k = Math.min(600 / spanX, 230 / spanY), others = L.filter(s => !s.main), on = others.filter(s => s.on).length;
+  const L = scr.list, main = L.find(s => s.main) || L[0], boxes = realLayout(L, main);
+  const minX = Math.min(...boxes.map(b => b.x)), minY = Math.min(...boxes.map(b => b.y));
+  const spanX = Math.max(...boxes.map(b => b.x + b.w)) - minX, spanY = Math.max(...boxes.map(b => b.y + b.h)) - minY;
+  const k = Math.min(600 / spanX, 250 / spanY), on = L.filter(s => !s.main && s.on).length;
   $('screensbox').innerHTML = `<h1 id="scrT">SCREENS</h1>
-    <p class="lead">${L.length} screens are connected, laid out as Windows has them. The globe stays on this screen; click another one to put Orbis's panels there (a preview of what you point at, today, health, news). Orbis remembers this for these screens: F11 brings it back, and in a window it is this screen only.</p>
-    <div class="scrmap" style="width:${Math.round(spanX * k)}px;height:${Math.round(spanY * k)}px">${L.map((s, i) => {
-      const cls = s.main ? 'main' : s.on ? 'on' : '';
-      return `<button type="button" class="scr ${cls}" data-scr="${i}" style="left:${Math.round((s.x - minX) * k)}px;top:${Math.round((s.y - minY) * k)}px;width:${Math.round(s.w * k)}px;height:${Math.round(s.h * k)}px"${s.main ? ' disabled' : ` aria-pressed="${s.on}"`}>
-        <b>${s.main ? 'GLOBE' : s.on ? 'PANELS' : 'OFF'}</b><span>${s.w}×${s.h}${s.scale !== 1 ? ' · ' + Math.round(s.scale * 100) + '%' : ''}${s.h > s.w ? ' · portrait' : ''}</span><small>${s.main ? 'this screen' : dirOf(s, main)}</small></button>`;
+    <p class="lead">${L.length} screens are connected, drawn at their real size on the sides Windows has them. The globe stays on this screen; click another one to put Orbis's panels there (a preview of what you point at, today, health, news). Orbis remembers this for these screens: F11 brings it back, and in a window it is this screen only.</p>
+    <div class="scrmap" style="width:${Math.round(spanX * k)}px;height:${Math.round(spanY * k)}px">${boxes.map(b => {
+      const s = b.s, i = L.indexOf(s), cls = s.main ? 'main' : s.on ? 'on' : '';
+      return `<button type="button" class="scr ${cls}" data-scr="${i}" style="left:${Math.round((b.x - minX) * k)}px;top:${Math.round((b.y - minY) * k)}px;width:${Math.round(b.w * k)}px;height:${Math.round(b.h * k)}px"${s.main ? ' disabled' : ` aria-pressed="${s.on}"`}>
+        <b>${s.main ? 'GLOBE' : s.on ? 'PANELS' : 'OFF'}</b><span>${inches(s)} · ${s.w}×${s.h}${s.scale !== 1 ? ' · ' + Math.round(s.scale * 100) + '%' : ''}</span><small>${s.main ? 'this screen' : dirOf(s, main) + (s.h > s.w ? ' · portrait' : '')}</small></button>`;
     }).join('')}</div>
-    <p class="scrsum">${on ? `Orbis on ${on + 1} of ${L.length} screens.` : 'Orbis on this screen only.'}</p>
+    <p class="scrsum">${on ? `Orbis on ${on + 1} of ${L.length} screens. Click a screen again to turn it off.` : 'Orbis on this screen only. Click a screen to add it.'}</p>
     <div class="acts2"><button type="button" data-scrset="none">THIS SCREEN ONLY</button><button type="button" data-scrset="all">ALL SCREENS</button><button type="button" class="pri" data-scrdone>DONE</button></div>`;
 }
 async function setScreens(ids) {
@@ -1013,7 +1040,7 @@ addEventListener('keydown', e => {
   if (e.key === 'Escape' && qlOn) { closeQuick(); return; }
   if (e.key === 'Escape' && ttMode && !sel) { leaveTravel(); return; }
   if (e.key === 'Escape') { if (!$('pop').hidden) $('pop').hidden = true; else if (sel && hasQuery()) unselect(); else if (hasQuery() || sel) resetAll(); }
-  if (e.key === 'F11') { e.preventDefault(); toggleKiosk(); }
+  if (e.key === 'F11') { e.preventDefault(); if (e.shiftKey) openScreens(true); else toggleKiosk(); }
   if (e.ctrlKey && e.key.toLowerCase() === 'k') { e.preventDefault(); $('q').focus(); $('q').select(); }
   if (e.ctrlKey && e.key.toLowerCase() === 'q') { e.preventDefault(); invoke('quit_app'); }
 });
