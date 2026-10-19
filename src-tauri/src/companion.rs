@@ -54,6 +54,12 @@ fn role(i: usize, n: usize) -> &'static str {
     }
 }
 
+/// All of Orbis's windows share one WebView2 browser, which only starts once: every window must ask for
+/// it with the same switches as the main one (tauri.conf.json), or WebView2 refuses to make it.
+fn browser_args(app: &AppHandle) -> Option<String> {
+    app.config().app.windows.iter().find(|w| w.label == "main").and_then(|w| w.additional_browser_args.clone())
+}
+
 /// Bring every companion to where it should be (or put them away). Cheap when nothing changed.
 pub fn sync(app: &AppHandle) {
     let screens = if wanted(app) { other_screens(app) } else { Vec::new() };
@@ -65,7 +71,9 @@ pub fn sync(app: &AppHandle) {
         let role = role(i, n);
         let w = match app.get_webview_window(&label) {
             Some(w) => w,
-            None => match WebviewWindowBuilder::new(app, &label, WebviewUrl::App(format!("companion.html?role={role}").into()))
+            None => match browser_args(app)
+                .into_iter()
+                .fold(WebviewWindowBuilder::new(app, &label, WebviewUrl::App(format!("companion.html?role={role}").into())), |b, a| b.additional_browser_args(&a))
                 .title("Orbis")
                 .decorations(false)
                 .skip_taskbar(true)
@@ -115,9 +123,12 @@ pub fn sync(app: &AppHandle) {
 
 /// Watch screens, the main window and the setting, every second and a half.
 pub fn start(app: AppHandle) {
-    std::thread::spawn(move || loop {
-        sync(&app);
-        std::thread::sleep(Duration::from_millis(1500));
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(3)); // the main window first (it starts the browser)
+        loop {
+            sync(&app);
+            std::thread::sleep(Duration::from_millis(1500));
+        }
     });
 }
 

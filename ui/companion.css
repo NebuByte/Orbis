@@ -11,29 +11,31 @@ body.companion{overflow:hidden;display:grid;grid-template-rows:auto 1fr;padding:
 
 .cgrid{min-height:0;display:grid;gap:16px;grid-template-columns:minmax(260px,300px) minmax(0,1fr) minmax(280px,360px);grid-template-rows:minmax(0,1fr) minmax(0,1fr);
   grid-template-areas:"health focus today" "health focus news"}
-.health{grid-area:health}.focus{grid-area:focus}.today{grid-area:today}.news{grid-area:news}
+.health{grid-area:health}.focus{grid-area:focus}.today{grid-area:today}.cnews{grid-area:news}
 .card{min-height:0;display:flex;flex-direction:column;gap:12px;padding:16px 18px;border-radius:14px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);overflow:hidden}
 .card h2{margin:0;font:700 9.5px var(--f-hd);letter-spacing:.24em;color:var(--dim)}
 
 /* health */
 .rings{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .ring{display:grid;justify-items:center;gap:4px}
-.ring svg{width:100%;max-width:112px;aspect-ratio:1}
+.ring svg{width:100%;max-width:min(150px,16vh);aspect-ratio:1}
 .ring .trk{fill:none;stroke:color-mix(in srgb,var(--acc) 14%,transparent);stroke-width:7}
 .ring .val{fill:none;stroke:var(--acc);stroke-width:7;stroke-linecap:round;transition:stroke-dashoffset .6s ease}
 .ring text{font:600 17px var(--f-hd);fill:var(--lit);text-anchor:middle;dominant-baseline:central}
 .ring b{font:700 9px var(--f-hd);letter-spacing:.2em;color:var(--acc)}
 .ring small{font:10px var(--f-mono);color:var(--dim)}
-.spark{display:grid;gap:4px}
-.spark svg{width:100%;height:54px}
+.spark{flex:1;min-height:70px;display:flex;flex-direction:column;gap:4px}   /* the processor graph takes the room left */
+.spark svg{flex:1;width:100%;min-height:50px;height:auto}
 .spark polyline{fill:none;stroke:var(--acc);stroke-width:1.6;vector-effect:non-scaling-stroke}
+.spark polygon{fill:color-mix(in srgb,var(--acc) 12%,transparent)}
+.spark line{stroke:var(--line);stroke-width:1;stroke-dasharray:3 4;vector-effect:non-scaling-stroke}   /* 50% */
 .spark small,.drv small,.facts span{font:600 8.5px var(--f-hd);letter-spacing:.18em;color:var(--dim)}
 .drives{display:grid;gap:9px}
 .drv{display:grid;gap:4px}
 .drv div{display:flex;justify-content:space-between;font:11px var(--f-mono);color:var(--ink)}
 .drv i{display:block;height:5px;border-radius:3px;background:color-mix(in srgb,var(--acc) 14%,transparent);overflow:hidden}
 .drv i b{display:block;height:100%;background:var(--acc)}
-.facts{margin-top:auto;display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font:11px var(--f-mono);color:var(--ink)}
+.facts{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font:11px var(--f-mono);color:var(--ink)}
 
 /* what the main screen points at, or the day's newest changes */
 .fhead{display:grid;gap:4px}
@@ -61,7 +63,7 @@ body.companion{overflow:hidden;display:grid;grid-template-rows:auto 1fr;padding:
 .tfold li span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tfold li em{font:normal 10.5px var(--f-mono);color:var(--acc)}
 
-/* news */
+/* news (cnews: style.css already has a .news, the main screen's ticker) */
 .nlist{margin:0;padding:0;list-style:none;display:grid;gap:2px;overflow:auto;align-content:start}
 .nlist li button{width:100%;text-align:left;border:0;background:transparent;padding:7px 8px;border-radius:6px;cursor:pointer;display:grid;gap:2px}
 .nlist li button:hover{background:color-mix(in srgb,var(--acc) 7%,transparent)}
@@ -69,21 +71,25 @@ body.companion{overflow:hidden;display:grid;grid-template-rows:auto 1fr;padding:
 .nlist small{font:600 8.5px var(--f-hd);letter-spacing:.18em;color:var(--acc)}
 
 /* with more than one other screen they share the panels out */
-body[data-role=focus] .health,body[data-role=focus] .news,body[data-role=status] .focus,body[data-role=status] .today{display:none}
+body[data-role=focus] .health,body[data-role=focus] .cnews,body[data-role=status] .focus,body[data-role=status] .today{display:none}
 body[data-role=focus] .cgrid{grid-template-columns:minmax(0,1fr) minmax(280px,380px);grid-template-areas:"focus today" "focus today"}
 body[data-role=status] .cgrid{grid-template-columns:minmax(280px,420px) minmax(0,1fr);grid-template-areas:"health news" "health news"}
 body[data-role=status] .cgrid.nonews{grid-template-columns:minmax(0,520px);justify-content:center;grid-template-areas:"health" "health"}
 body[data-role=clock]{grid-template-rows:auto 1fr}
-body[data-role=clock] .cgrid{display:none}
+body[data-role=clock] .cgrid,body[data-role=clock] .cclock,body[data-role=clock] .cnote{display:none}
 
-/* a portrait or narrow screen: one column, top to bottom */
+/* a portrait or narrow screen: one column, top to bottom, still one screen high (panels scroll inside) */
 @media (orientation:portrait),(max-width:1100px){
-  body.companion{overflow:auto;height:auto;min-height:100vh}
-  .cgrid,.cgrid.nonews,body[data-role] .cgrid{grid-template-columns:minmax(0,1fr);grid-template-rows:auto;justify-content:stretch;
-    grid-template-areas:"focus" "today" "health" "news"}
-  .focus{min-height:55vh}
-  .today,.health,.news{min-height:auto}
-  .nlist,.tfold{max-height:40vh}
+  .cgrid,.cgrid.nonews,body[data-role] .cgrid{grid-template-columns:minmax(0,1fr);justify-content:stretch;
+    grid-template-rows:minmax(0,1.7fr) auto auto minmax(0,1fr);grid-template-areas:"focus" "today" "health" "news"}
+  .cgrid.nonews{grid-template-rows:minmax(0,1fr) auto auto}
+  body[data-role=focus] .cgrid{grid-template-rows:minmax(0,1fr) auto;grid-template-areas:"focus" "today"}
+  body[data-role=status] .cgrid,body[data-role=status] .cgrid.nonews{grid-template-rows:auto minmax(0,1fr);grid-template-areas:"health" "news"}
+  .health{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px 20px;align-items:start}
+  .health h2{grid-column:1/-1}
+  .health .rings{grid-row:span 3;grid-template-columns:repeat(2,minmax(90px,120px))}
+  .spark{min-height:0}.spark svg{height:56px;flex:none}
+  .tfold{max-height:22vh}
 }
 
 /* screen saver: a big clock and the PC's health, nothing else */

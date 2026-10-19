@@ -58,7 +58,9 @@ async function tickStats() {
   }
   $('rings').innerHTML = ring('PROCESSOR', s.cpu / 100, Math.round(s.cpu) + '%', 'now') + ring('MEMORY', mem, Math.round(mem * 100) + '%', `${fmt(s.mem_used)} of ${fmt(s.mem_total)}`);
   const max = 100, n = Math.max(2, cpuHist.length);
-  $('spark').querySelector('polyline').setAttribute('points', cpuHist.map((v, i) => `${(i / (n - 1) * 300).toFixed(1)},${(52 - v / max * 50).toFixed(1)}`).join(' '));
+  const pts = cpuHist.map((v, i) => `${(i / (n - 1) * 300).toFixed(1)},${(52 - v / max * 50).toFixed(1)}`);
+  $('spark').querySelector('polyline').setAttribute('points', pts.join(' '));
+  $('spark').querySelector('polygon').setAttribute('points', pts.length ? `0,54 ${pts.join(' ')} ${((pts.length - 1) / (n - 1) * 300).toFixed(1)},54` : '');
   $('drives').innerHTML = s.drives.map(d => { const used = d.total ? 1 - d.free / d.total : 0; return `<div class="drv"><div><span>${esc(d.name)}</span><span>${fmt(d.free)} free of ${fmt(d.total)}</span></div><i><b style="width:${Math.round(used * 100)}%"></b></i></div>`; }).join('');
   $('facts').innerHTML = (s.battery != null ? `<span>BATTERY</span><div>${s.battery}% · ${s.charging ? 'plugged in' : 'on battery'}</div>` : '') + `<span>UP FOR</span><div>${upFor(s.uptime)}</div>`;
 }
