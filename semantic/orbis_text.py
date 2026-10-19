@@ -83,8 +83,12 @@ def text_of(path: str) -> str:
 
 
 def _read(job):
+    import logging, warnings
+    logging.getLogger('pypdf').setLevel(logging.ERROR)     # damaged PDFs are read as far as they go, quietly
+    warnings.filterwarnings('ignore')
     path, mtime, size = job
-    return path, mtime, size, text_of(path)[:LIMIT]
+    # no lone surrogates (broken characters some files carry): SQLite stores UTF-8 only
+    return path, mtime, size, text_of(path)[:LIMIT].encode('utf-8', 'ignore').decode('utf-8')
 
 
 def connect():
@@ -138,15 +142,18 @@ def index(listfile):
                     path, mtime, size, text = fut.result()
                 except Exception:
                     continue
-                old = have.get(path)
-                if old:
-                    db.execute('delete from docs where rowid=?', (old[0],))
-                    db.execute('update files set mtime=?, size=? where id=?', (mtime, size, old[0]))
-                    rid = old[0]
-                else:
-                    rid = db.execute('insert into files(path, mtime, size) values(?,?,?)', (path, mtime, size)).lastrowid
-                if text.strip():
-                    db.execute('insert into docs(rowid, body) values(?, ?)', (rid, text))
+                try:            # one odd document never stops the rest
+                    old = have.get(path)
+                    if old:
+                        db.execute('delete from docs where rowid=?', (old[0],))
+                        db.execute('update files set mtime=?, size=? where id=?', (mtime, size, old[0]))
+                        rid = old[0]
+                    else:
+                        rid = db.execute('insert into files(path, mtime, size) values(?,?,?)', (path, mtime, size)).lastrowid
+                    if text.strip():
+                        db.execute('insert into docs(rowid, body) values(?, ?)', (rid, text))
+                except (sqlite3.Error, ValueError, UnicodeError):
+                    pass
                 done += 1
             db.commit()
             total = db.execute('select count(*) from files').fetchone()[0]
