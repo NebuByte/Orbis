@@ -105,9 +105,10 @@ struct Settings {
     /// while Orbis is open)
     #[serde(default = "off")]
     voice: String,
-    /// other screens: Orbis's panels there while the main screen shows the globe (full screen only)
+    /// other screens with Orbis's panels in full screen, per set of connected screens: the key lists the
+    /// screens connected ("x,y,w,h;..."), the value the other screens turned on (see companion.rs)
     #[serde(default)]
-    companion: bool,
+    screens: HashMap<String, Vec<String>>,
 }
 fn off() -> String {
     "off".into()
@@ -1097,7 +1098,7 @@ fn update_settings(patch: serde_json::Value, app: AppHandle) -> Result<Settings,
     if after.semantic && (!before.semantic || after.doc_roots != before.doc_roots || after.sem_device != before.sem_device) {
         let _ = sem::Sem::start_index(&doc_roots(&after), &after.sem_device);
     }
-    if after.companion != before.companion {
+    if after.screens != before.screens {
         nudge_companion(&app);
     }
     let _ = app.emit("prefs-changed", ()); // the other screens follow (news, theme...)
@@ -1579,16 +1580,8 @@ fn main() {
                 api.prevent_close();
                 let _ = w.hide();
                 if w.label().starts_with(companion::PREFIX) {
-                    // closing another screen's view (Alt+F4) turns them off; the setting brings them back
-                    let app = w.app_handle().clone();
-                    {
-                        let st = app.state::<RwLock<Settings>>();
-                        let mut s = st.write().unwrap();
-                        s.companion = false;
-                        save_settings(&s);
-                    }
-                    let _ = app.emit("prefs-changed", ());
-                    nudge_companion(&app);
+                    // closing another screen's view (Alt+F4) turns that screen off; F11's chooser brings it back
+                    companion::closed(&w.app_handle().clone(), w);
                 }
             }
         })
@@ -1596,7 +1589,7 @@ fn main() {
             news::news, news::check_feed, news::open_link, preview::preview_text, preview::preview_office, folder_items, activity, reclaim_report, recycle_items, drag_out, answer,
             workspaces::workspaces, workspaces::save_workspace, workspaces::delete_workspace, workspaces::open_workspace, scope_options, check_folder, status, base_graph, search, describe, describe_warm, reindex_docs, details, open_item, reveal_item,
             vscode_item, rebuild, apps_search, apps_top, app_icons, pin_app, run_command, set_autostart, launch_app, sys_stats, set_kiosk, set_theme, quit_app, system_profile, install_engine, update_settings, exit_saver, start_saver,
-            voice::voice_status, voice::voice_hear, voice::voice_warm, voice::voice_install, companion::companion_type,
+            voice::voice_status, voice::voice_hear, voice::voice_warm, voice::voice_install, companion::companion_type, companion::screens, companion::set_screens,
             win_minimize, win_toggle_maximize, win_hide
         ])
         .build(tauri::generate_context!())

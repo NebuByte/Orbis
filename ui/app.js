@@ -254,29 +254,7 @@ function resize() {
 const bgc = $('bg');
 function drawBackdrop() {
   if (!sprites || !W) return;
-  const dpr = Math.min(1.5, devicePixelRatio || 1), b = bgc.getContext('2d'), light = !!theme.light;
-  bgc.width = Math.round(W * dpr); bgc.height = Math.round(H * dpr);
-  b.setTransform(dpr, 0, 0, dpr, 0, 0); b.clearRect(0, 0, W, H);
-  let seed = 20261017; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
-  const ang = -.42, ca = Math.cos(ang), sa = Math.sin(ang), cx = W / 2, cy = H / 2, len = Math.hypot(W, H);
-  b.globalCompositeOperation = light ? 'multiply' : 'screen';
-  for (let i = 0; i < 8; i++) {
-    const t = (rnd() - .5) * .95, x = cx + ca * t * len + (rnd() - .5) * W * .1, y = cy + sa * t * len + (rnd() - .5) * H * .22;
-    const r = Math.max(W, H) * (.1 + rnd() * .2), col = i % 4 === 3 ? rgbOf(theme.heat) : i % 2 ? theme.web : rgbOf(theme.acc);
-    const al = light ? .07 : .045 + rnd() * .045, gr = b.createRadialGradient(x, y, 0, x, y, r);
-    gr.addColorStop(0, `rgba(${col},${al})`); gr.addColorStop(.45, `rgba(${col},${al * .45})`); gr.addColorStop(1, `rgba(${col},0)`);
-    b.fillStyle = gr; b.fillRect(x - r, y - r, r * 2, r * 2);
-  }
-  b.globalCompositeOperation = 'source-over';
-  const n = Math.round(W * H / 2100), lit = rgbOf(theme.lit);
-  for (let i = 0; i < n; i++) {
-    let x = rnd() * W, y = rnd() * H;
-    if (rnd() < .45) { const t = (rnd() - .5) * 1.1, off = (rnd() + rnd() + rnd() - 1.5) * H * .17; x = cx + ca * t * len - sa * off; y = cy + sa * t * len + ca * off; }
-    const big = rnd() < .03, r = big ? .9 + rnd() * .8 : .35 + rnd() * .55, al = (big ? .55 + rnd() * .4 : .1 + rnd() * .42) * (light ? .45 : 1);
-    b.fillStyle = `rgba(${rnd() < .7 ? theme.web : lit},${al})`;
-    b.beginPath(); b.arc(x, y, r, 0, 6.3); b.fill();
-    if (big && !light) { b.globalAlpha = .3; b.drawImage(sprites.lit, x - 7, y - 7, 14, 14); b.globalAlpha = 1; }
-  }
+  drawSky(bgc, theme, W, H);   // sky.js
 }
 addEventListener('resize', () => { resize(); if (drift.on) fitGlobe(); else if (!searching() && !sel) fitAll(); else refit(); });
 
@@ -926,7 +904,59 @@ $('wclose').onclick = () => invoke('win_hide');
 // the tray menu changed a setting (or Rust has something to say)
 listen('prefs-changed', () => refreshStatus());
 listen('toast', e => toast(String(e.payload)));
-async function toggleKiosk() { kiosk = await invoke('set_kiosk', { on: !kiosk }); renderWin(); }
+async function toggleKiosk() {
+  kiosk = await invoke('set_kiosk', { on: !kiosk }); renderWin();
+  // full screen with more screens connected: the first time with these screens, ask which ones to use
+  if (kiosk) { try { const s = await invoke('screens'); if (s.list.length > 1 && !s.chosen) openScreens(false, s); } catch { /* one screen */ } }
+}
+
+// ---------------------------------------------------------------- screens
+// F11 with more than one screen: the screens as they are arranged, the globe on this one, a click puts
+// Orbis's panels on another. The choice is kept for this set of screens (F11 brings it back; a window
+// is this screen only); a screen added or removed asks again. Palette menu → Screens… changes it.
+let scr = null;
+async function openScreens(manual, have) {
+  try { scr = have || await invoke('screens'); } catch (e) { toast(String(e)); return; }
+  if (scr.list.length < 2) { if (manual) toast('Only one screen is connected.'); return; }
+  $('pop').hidden = true; $('gear').setAttribute('aria-expanded', 'false');
+  renderScreens(); $('screens').hidden = false;
+}
+const dirOf = (s, m) => {
+  const dx = s.x + s.w / 2 - (m.x + m.w / 2), dy = s.y + s.h / 2 - (m.y + m.h / 2);
+  const h = Math.abs(dx) > m.w / 4 ? (dx < 0 ? 'left' : 'right') : '', v = Math.abs(dy) > m.h / 4 ? (dy < 0 ? 'above' : 'below') : '';
+  return [v, h].filter(Boolean).join(' & ') || 'overlapping';
+};
+function renderScreens() {
+  const L = scr.list, main = L.find(s => s.main) || L[0];
+  const minX = Math.min(...L.map(s => s.x)), minY = Math.min(...L.map(s => s.y));
+  const spanX = Math.max(...L.map(s => s.x + s.w)) - minX, spanY = Math.max(...L.map(s => s.y + s.h)) - minY;
+  const k = Math.min(600 / spanX, 230 / spanY), others = L.filter(s => !s.main), on = others.filter(s => s.on).length;
+  $('screensbox').innerHTML = `<h1 id="scrT">SCREENS</h1>
+    <p class="lead">${L.length} screens are connected, laid out as Windows has them. The globe stays on this screen; click another one to put Orbis's panels there (a preview of what you point at, today, health, news). Orbis remembers this for these screens: F11 brings it back, and in a window it is this screen only.</p>
+    <div class="scrmap" style="width:${Math.round(spanX * k)}px;height:${Math.round(spanY * k)}px">${L.map((s, i) => {
+      const cls = s.main ? 'main' : s.on ? 'on' : '';
+      return `<button type="button" class="scr ${cls}" data-scr="${i}" style="left:${Math.round((s.x - minX) * k)}px;top:${Math.round((s.y - minY) * k)}px;width:${Math.round(s.w * k)}px;height:${Math.round(s.h * k)}px"${s.main ? ' disabled' : ` aria-pressed="${s.on}"`}>
+        <b>${s.main ? 'GLOBE' : s.on ? 'PANELS' : 'OFF'}</b><span>${s.w}×${s.h}${s.scale !== 1 ? ' · ' + Math.round(s.scale * 100) + '%' : ''}${s.h > s.w ? ' · portrait' : ''}</span><small>${s.main ? 'this screen' : dirOf(s, main)}</small></button>`;
+    }).join('')}</div>
+    <p class="scrsum">${on ? `Orbis on ${on + 1} of ${L.length} screens.` : 'Orbis on this screen only.'}</p>
+    <div class="acts2"><button type="button" data-scrset="none">THIS SCREEN ONLY</button><button type="button" data-scrset="all">ALL SCREENS</button><button type="button" class="pri" data-scrdone>DONE</button></div>`;
+}
+async function setScreens(ids) {
+  try { await invoke('set_screens', { on: ids }); scr = await invoke('screens'); } catch (e) { toast(String(e)); return; }
+  renderScreens();
+}
+async function closeScreens() {
+  if (scr && !scr.chosen) await setScreens(scr.list.filter(s => s.on && !s.main).map(s => s.id));   // closed without a click: this screen only, and don't ask again
+  $('screens').hidden = true; $('q').focus();
+}
+$('screens').addEventListener('click', e => {
+  const b = e.target.closest('[data-scr]');
+  if (b && scr) { const s = scr.list[+b.dataset.scr]; if (s.main) return; setScreens(scr.list.filter(x => !x.main && (x === s ? !x.on : x.on)).map(x => x.id)); return; }
+  const all = e.target.closest('[data-scrset]');
+  if (all && scr) { setScreens(all.dataset.scrset === 'all' ? scr.list.filter(x => !x.main).map(x => x.id) : []); return; }
+  if (e.target.closest('[data-scrdone]') || e.target === $('screens')) closeScreens();
+});
+listen('screens-ask', () => { if ($('screens').hidden) openScreens(false); });
 $('win').onclick = toggleKiosk;
 $('exit').onclick = () => invoke('quit_app');
 $('gear').onclick = e => { e.stopPropagation(); const p = $('pop'); p.hidden = !p.hidden; $('gear').setAttribute('aria-expanded', String(!p.hidden)); if (!p.hidden) refreshStatus(); };
@@ -964,7 +994,7 @@ $('clr').onclick = () => { resetAll(); $('q').focus(); };
 // screen and the screen saver keep their keys.
 addEventListener('keydown', e => {
   const q = $('q'), t = document.activeElement;
-  if (saverOn || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || t === q || q.disabled || !$('wiz').hidden || !$('scope').hidden || !$('reclaim').hidden || !$('wsd').hidden) return;
+  if (saverOn || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || t === q || q.disabled || !$('wiz').hidden || !$('scope').hidden || !$('reclaim').hidden || !$('wsd').hidden || !$('screens').hidden) return;
   if (t && (t.isContentEditable || /^(TEXTAREA|SELECT)$/.test(t.tagName) || (t.tagName === 'INPUT' && !/^(checkbox|radio|button|submit)$/.test(t.type)))) return;
   if (e.key.length === 1 || e.key === 'Backspace') {
     e.preventDefault();
@@ -978,6 +1008,7 @@ addEventListener('keydown', e => {
   }
 });
 addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !$('screens').hidden) { closeScreens(); return; }
   if (e.key === 'Escape' && (voice.state === 'listening' || voice.state === 'thinking')) { voiceIdle(); return; }
   if (e.key === 'Escape' && qlOn) { closeQuick(); return; }
   if (e.key === 'Escape' && ttMode && !sel) { leaveTravel(); return; }
@@ -1521,8 +1552,6 @@ function renderPrefs() {
   document.querySelectorAll('[data-svmin]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.svmin === S.saver_minutes)));
   renderFeeds(); renderVoicePrefs();
   $('plive').setAttribute('aria-pressed', String(!!S.live)); $('plive').textContent = 'Live activity: ' + (S.live ? 'ON' : 'OFF');
-  $('pcomp').setAttribute('aria-pressed', String(!!S.companion)); $('pcomp').textContent = 'Other screens: ' + (S.companion ? 'ON' : 'OFF');
-  $('pcomp').title = 'Orbis puts its panels on your other screens while this one shows the globe (full screen only)';
   $('psem').setAttribute('aria-pressed', String(!!(S.semantic && e.available)));
   $('psem').disabled = !caps.sem && !S.semantic; $('psem').title = caps.sem ? '' : caps.why.sem;
   $('psem').textContent = e.installing ? 'Search by meaning: installing…' : !e.available ? 'Search by meaning: install' : 'Search by meaning: ' + (S.semantic ? 'ON' : 'OFF');
@@ -1531,7 +1560,7 @@ function renderPrefs() {
 $('pfps').onclick = e => { const b = e.target.closest('[data-fps]'); if (b) setPrefs({ fps: b.dataset.fps }); };
 $('pvis').onclick = e => { const b = e.target.closest('[data-vis]'); if (b) setPrefs({ visuals: b.dataset.vis }); };
 $('plive').onclick = () => setPrefs({ live: !setting('live', true) });
-$('pcomp').onclick = () => setPrefs({ companion: !setting('companion', false) });
+$('pcomp').onclick = () => openScreens(true);
 $('psem').onclick = () => {
   const e = st && st.sem || {};
   if (e.installing) return;

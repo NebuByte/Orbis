@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="companion.css">
 </head>
 <body class="companion">
+<canvas id="bg" aria-hidden="true"></canvas>
 <header class="cbar">
   <div class="brand">
     <svg width="20" height="20" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="3" fill="currentColor"/><circle cx="11" cy="11" r="8" fill="none" stroke="var(--acc)" stroke-width="1" stroke-dasharray="3 2"/></svg>
@@ -20,10 +21,11 @@
 <main class="cgrid">
   <section class="card health" aria-labelledby="hH">
     <h2 id="hH">SYSTEM HEALTH</h2>
-    <div class="rings" id="rings"></div>
-    <div class="spark"><svg id="spark" viewBox="0 0 300 54" preserveAspectRatio="none" aria-hidden="true"><line x1="0" y1="27" x2="300" y2="27" /><polygon points="" /><polyline points="" /></svg><small>PROCESSOR · LAST 2 MINUTES</small></div>
-    <div class="drives" id="drives"></div>
-    <div class="facts" id="facts"></div>
+    <div class="sv-big" id="gbig"></div>
+    <div class="sv-spark"><svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><polygon/><polyline/></svg><span>PROCESSOR · LAST 2 MINUTES</span></div>
+    <div class="sv-lbl" id="glbl">DRIVES</div>
+    <div class="sv-small" id="gsmall"></div>
+    <div class="sv-meta" id="facts"></div>
   </section>
 
   <section class="card focus" aria-labelledby="fH">
@@ -51,6 +53,7 @@
   <div class="shealth" id="shealth"></div>
 </div>
 <script src="themes.js"></script>
+<script src="sky.js"></script>
 <script src="companion.js"></script>
 </body>
 </html>

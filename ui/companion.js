@@ -24,7 +24,12 @@ function applyTheme(key) {
   const t = THEMES[key] || THEMES.ice, st = document.documentElement.style;
   for (const v of ['bg', 'bg2', 'grid', 'acc', 'lit', 'ink', 'dim', 'panel', 'line', 'heat']) st.setProperty('--' + v, t[v]);
   document.documentElement.classList.toggle('light', !!t.light);
+  sky = t; paintSky();
 }
+// each screen its own stars: the seed comes from where the screen is
+let sky = THEMES.ice;
+const paintSky = () => drawSky($('bg'), sky, innerWidth, innerHeight, 20261017 + Math.abs(screenX * 7 + screenY * 13) + 1);
+addEventListener('resize', paintSky);
 async function loadStatus() {
   try {
     const st = await invoke('status');
@@ -41,10 +46,14 @@ function tickClock() {
   $('date').textContent = d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).toUpperCase();
   if (saverOn || role === 'clock') { $('sclock').textContent = hm(d); $('sampm').textContent = ampm(d); $('sdate').textContent = $('date').textContent; }
 }
-const ring = (label, p, text, sub) => {
-  const c = 2 * Math.PI * 42, off = c * (1 - Math.max(0, Math.min(1, p)));
-  return `<div class="ring"><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="trk" cx="50" cy="50" r="42"/><circle class="val" cx="50" cy="50" r="42" transform="rotate(-90 50 50)" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}"/><text x="50" y="50">${text}</text></svg><b>${label}</b><small>${sub}</small></div>`;
-};
+const RING = 251.3;
+const gauge = (k, label, big) => `<div class="gg${big ? ' big' : ''}" data-g="${esc(k)}"><div class="ring"><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="tk" cx="50" cy="50" r="48"/><circle class="trk" cx="50" cy="50" r="40"/><circle class="val" cx="50" cy="50" r="40" transform="rotate(-90 50 50)"/></svg><b></b></div><span class="gl">${esc(label)}</span><small></small></div>`;
+function setGauge(k, p, val, subText, warn) {
+  const el = document.querySelector(`.health [data-g="${CSS.escape(k)}"]`); if (!el) return;
+  el.querySelector('.val').style.strokeDasharray = `${(Math.max(0, Math.min(1, p)) * RING).toFixed(1)} ${RING}`;
+  el.querySelector('b').textContent = val; el.querySelector('small').textContent = subText; el.classList.toggle('warn', !!warn);
+}
+let gaugeKey = '';
 const upFor = s => { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`; };
 async function tickStats() {
   let s; try { s = await invoke('sys_stats'); } catch { return; }
@@ -56,13 +65,21 @@ async function tickStats() {
       + (s.battery != null ? `<span><b>${s.battery}%</b>${s.charging ? 'PLUGGED IN' : 'BATTERY'}</span>` : '');
     if (saverOn) return;
   }
-  $('rings').innerHTML = ring('PROCESSOR', s.cpu / 100, Math.round(s.cpu) + '%', 'now') + ring('MEMORY', mem, Math.round(mem * 100) + '%', `${fmt(s.mem_used)} of ${fmt(s.mem_total)}`);
-  const max = 100, n = Math.max(2, cpuHist.length);
-  const pts = cpuHist.map((v, i) => `${(i / (n - 1) * 300).toFixed(1)},${(52 - v / max * 50).toFixed(1)}`);
-  $('spark').querySelector('polyline').setAttribute('points', pts.join(' '));
-  $('spark').querySelector('polygon').setAttribute('points', pts.length ? `0,54 ${pts.join(' ')} ${((pts.length - 1) / (n - 1) * 300).toFixed(1)},54` : '');
-  $('drives').innerHTML = s.drives.map(d => { const used = d.total ? 1 - d.free / d.total : 0; return `<div class="drv"><div><span>${esc(d.name)}</span><span>${fmt(d.free)} free of ${fmt(d.total)}</span></div><i><b style="width:${Math.round(used * 100)}%"></b></i></div>`; }).join('');
-  $('facts').innerHTML = (s.battery != null ? `<span>BATTERY</span><div>${s.battery}% · ${s.charging ? 'plugged in' : 'on battery'}</div>` : '') + `<span>UP FOR</span><div>${upFor(s.uptime)}</div>`;
+  const key = s.drives.map(d => d.name).join(',') + (s.battery != null ? '|b' : '');
+  if (key !== gaugeKey) {
+    gaugeKey = key;
+    $('gbig').innerHTML = gauge('cpu', 'PROCESSOR', true) + gauge('mem', 'MEMORY', true);
+    $('glbl').textContent = s.battery != null ? 'DRIVES & POWER' : 'DRIVES';
+    $('gsmall').innerHTML = s.drives.map(d => gauge('d' + d.name, d.name)).join('') + (s.battery != null ? gauge('pwr', 'BATTERY') : '');
+  }
+  setGauge('cpu', s.cpu / 100, Math.round(s.cpu) + '%', 'now', s.cpu > 90);
+  setGauge('mem', mem, Math.round(mem * 100) + '%', `${fmt(s.mem_used)} of ${fmt(s.mem_total)}`, mem > .9);
+  for (const d of s.drives) { const u = d.total ? 1 - d.free / d.total : 0; setGauge('d' + d.name, u, Math.round(u * 100) + '%', fmt(d.free) + ' free', u > .9); }
+  if (s.battery != null) setGauge('pwr', s.battery / 100, s.battery + '%', s.charging ? 'plugged in' : 'on battery', s.battery < 20 && !s.charging);
+  const pts = cpuHist.length > 1 ? cpuHist.map((v, i) => `${(i / (cpuHist.length - 1) * 100).toFixed(1)},${(40 - v / 100 * 38).toFixed(1)}`).join(' ') : '';
+  const sp = document.querySelector('.health .sv-spark svg');
+  if (pts) { sp.querySelector('polyline').setAttribute('points', pts); sp.querySelector('polygon').setAttribute('points', `0,40 ${pts} 100,40`); }
+  $('facts').textContent = `UP ${upFor(s.uptime).toUpperCase()}`;
 }
 
 // ---------------------------------------------------------------- today
@@ -175,7 +192,7 @@ listen('index-built', () => refreshToday());
 // the second screen should not take the keyboard: anything typed here goes to the main view's search
 addEventListener('keydown', e => { if (!saverOn && e.key.length === 1 && !e.ctrlKey && !e.altKey) invoke('companion_type', { key: e.key }).catch(() => {}); });
 
-loadStatus(); tickClock(); tickStats(); refreshToday();
+paintSky(); loadStatus(); tickClock(); tickStats(); refreshToday();
 setInterval(tickClock, 1000);
 setInterval(tickStats, 2000);
 setInterval(refreshToday, 60 * 1000);
