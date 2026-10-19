@@ -87,8 +87,8 @@ what changed, where, and when. Any key, click or mouse movement brings you back.
 
 **Lock with Orbis.** Win+Shift+L (or `> lock`, or "Orbis, lock") puts this view on every screen with a
 quiet LOCKED line; the first key, click, mouse move or switch away brings up Windows' own lock screen, which
-asks for your password. **Away lock** (one switch) makes Orbis the screen saver after 1 idle minute and turns on
-Windows' "On resume, display logon screen", so you sign in when you come back.
+asks for your password. For the same when you walk away, set the screen saver to 1 minute and turn on "Ask for my
+password after it" (Windows' "On resume, display logon screen").
 
 ### And more
 

@@ -75,7 +75,7 @@ function applyTheme(key, save) {
 }
 function renderSwatches() {
   $('swatches').innerHTML = Object.entries(THEMES).map(([k, t]) =>
-    `<button type="button" class="sw" data-theme="${k}" aria-pressed="${k === themeKey}"><i style="background:radial-gradient(circle at 50% 50%,${t.acc} 0 34%,${t.bg} 36%)"></i>${esc(t.label)}</button>`).join('');
+    `<button type="button" class="sw" data-theme="${k}" aria-pressed="${k === themeKey}" title="${esc(t.label)}"><i style="background:radial-gradient(circle at 50% 50%,${t.acc} 0 34%,${t.bg} 36%)"></i>${esc(t.label)}</button>`).join('');
 }
 $('swatches').addEventListener('click', e => { const b = e.target.closest('[data-theme]'); if (b) applyTheme(b.dataset.theme, true); });
 
@@ -910,9 +910,9 @@ async function refreshStatus() {
   renderNpu();
   $('pfiles').innerHTML = `<span>Files</span> ${num(st.items)}${st.building ? ' · re-scanning…' : ` · ${day(st.built_at)}`}`;
   const s = st.sem;
-  $('auto').setAttribute('aria-pressed', String(!!st.autostart)); $('auto').textContent = 'Start with Windows: ' + (st.autostart ? 'ON' : 'OFF');
+  $('auto').setAttribute('aria-pressed', String(!!st.autostart)); 
   const tq = setting('tray_start', false);
-  $('ptray').setAttribute('aria-pressed', String(tq)); $('ptray').textContent = 'Start quietly in the tray: ' + (tq ? 'ON' : 'OFF');
+  $('ptray').setAttribute('aria-pressed', String(tq)); 
   $('ptray').disabled = !st.autostart; $('ptray').title = st.autostart ? 'When Windows starts Orbis, it waits in the tray instead of opening full screen' : 'Turn on Start with Windows first';
   $('pdocs').innerHTML = !s || !s.available ? '<span>Documents</span> not installed'
     : s.live ? `<span>Documents</span> reading ${num(s.done)} / ${num(s.of)}` : `<span>Documents</span> ${num(s.files)} · ${s.built ? day(s.built) : 'never'}`;
@@ -1596,6 +1596,26 @@ async function setPrefs(patch) {
   try { const s2 = await invoke('update_settings', { patch }); if (st) st.settings = s2; await refreshStatus(); }
   catch (e) { toast(String(e)); }
 }
+// The settings fold into sections; a closed one says how it is set in a few words
+const prefSums = {
+  sumlook: S => [THEMES[themeKey] && THEMES[themeKey].label, (caps.fps60 ? S.fps : '30') === 'auto' ? 'auto fps' : (caps.fps60 ? S.fps : '30') + ' fps', lite() ? 'lite' : ''],
+  sumsearch: S => ['names', S.semantic && st.sem && st.sem.available ? 'meaning' : '', setting('fulltext', true) && textInfo && textInfo.available ? 'exact text' : ''],
+  sumscreen: S => [S.live ? 'live' : '', setting('news', false) ? 'news' : ''],
+  sumvoice: () => [{ off: 'off', push: 'push to talk', wake: '“Orbis”' }[voiceMode()]],
+  sumsaver: S => [S.saver ? S.saver_minutes + ' min' : 'off', S.saver && S.saver_lock ? 'password' : ''],
+  sumstart: () => [st.autostart ? 'with Windows' : 'by hand', st.autostart && setting('tray_start', false) ? 'tray' : ''],
+};
+function renderPrefSums() {
+  if (!st || !st.settings) return;
+  for (const [id, f] of Object.entries(prefSums)) { const el = $(id); if (el) el.textContent = f(st.settings).filter(Boolean).join(' · ') || 'off'; }
+}
+function openPrefs(sec) {
+  $('pop').hidden = false; $('gear').setAttribute('aria-expanded', 'true');
+  const d = document.querySelector(`.psec[data-sec="${sec}"]`); if (d) { d.open = true; d.scrollIntoView({ block: 'nearest' }); }
+}
+// the section last opened opens again next time
+document.querySelectorAll('.psec').forEach(d => d.addEventListener('toggle', () => { if (d.open) try { localStorage.setItem('orbis.prefSec', d.dataset.sec); } catch { /* fine */ } }));
+try { const d = document.querySelector(`.psec[data-sec="${localStorage.getItem('orbis.prefSec') || 'look'}"]`); if (d) d.open = true; } catch { /* fine */ }
 function renderPrefs() {
   if (!st || !st.settings) return;
   const S = st.settings, e = st.sem || {};
@@ -1606,19 +1626,16 @@ function renderPrefs() {
   const why = [...new Set([!caps.fps60 && caps.why.fps60, !caps.full && caps.why.full].filter(Boolean))];
   $('pcap').hidden = !why.length;
   $('pcap').innerHTML = esc(why.join(' ')) + (S.perf_cap ? '<button type="button" id="pretry">TRY AGAIN</button>' : '');
-  $('psaver').setAttribute('aria-pressed', String(!!S.saver)); $('psaver').textContent = 'Screen saver: ' + (S.saver ? `ON · after ${S.saver_minutes} min` : 'OFF');
-  $('psvmin').hidden = !S.saver;
   $('psvlock').hidden = !S.saver;
-  $('psvlock').setAttribute('aria-pressed', String(!!S.saver_lock)); $('psvlock').textContent = 'Ask for my password when it ends: ' + (S.saver_lock ? 'ON' : 'OFF');
-  const away = !!(S.saver && S.saver_lock && S.saver_minutes === 1);
-  $('paway').setAttribute('aria-pressed', String(away)); $('paway').textContent = 'Away lock (1 min, then sign in): ' + (away ? 'ON' : 'OFF');
-  document.querySelectorAll('[data-svmin]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.svmin === S.saver_minutes)));
+  $('psvlock').setAttribute('aria-pressed', String(!!S.saver_lock));
+  document.querySelectorAll('[data-svmin]').forEach(b => b.setAttribute('aria-pressed', String(S.saver ? +b.dataset.svmin === S.saver_minutes : b.dataset.svmin === '0')));
   renderFeeds(); renderVoicePrefs(); renderTextPref();
-  $('plive').setAttribute('aria-pressed', String(!!S.live)); $('plive').textContent = 'Live activity: ' + (S.live ? 'ON' : 'OFF');
+  $('plive').setAttribute('aria-pressed', String(!!S.live));
   $('psem').setAttribute('aria-pressed', String(!!(S.semantic && e.available)));
   $('psem').disabled = !caps.sem && !S.semantic; $('psem').title = caps.sem ? '' : caps.why.sem;
-  $('psem').textContent = e.installing ? 'Search by meaning: installing…' : !e.available ? 'Search by meaning: install' : 'Search by meaning: ' + (S.semantic ? 'ON' : 'OFF');
+  $('psem').textContent = 'Search by meaning' + (e.installing ? ' · installing…' : !e.available ? ' · install' : '');
   $('psemline').innerHTML = e.installing ? `<span>${esc(engineMsg)}</span>` : e.available && S.semantic ? `<span>runs on</span> ${esc(e.device || deviceName(S.sem_device))}` : '';
+  renderPrefSums();
 }
 $('pfps').onclick = e => { const b = e.target.closest('[data-fps]'); if (b) setPrefs({ fps: b.dataset.fps }); };
 $('pvis').onclick = e => { const b = e.target.closest('[data-vis]'); if (b) setPrefs({ visuals: b.dataset.vis }); };
@@ -1629,7 +1646,7 @@ async function loadTextInfo() { try { textInfo = await invoke('text_status'); } 
 function renderTextPref() {
   const on = setting('fulltext', true), t = textInfo || {};
   $('ptext').setAttribute('aria-pressed', String(on && !!t.available));
-  $('ptext').textContent = 'Exact text in documents: ' + (!t.available ? 'needs the engine' : on ? 'ON' : 'OFF');
+  $('ptext').textContent = 'Exact text in documents' + (t.available ? '' : ' · needs the engine');
   $('ptextline').innerHTML = !t.available ? '<span>Install search by meaning first: the same engine reads the documents.</span>'
     : !on ? '' : t.running ? `<span>reading</span> ${num(t.done)} <span>of</span> ${num(t.of)} <span>new or changed documents</span>`
     : t.files ? `${num(t.files)} <span>documents read · numbers and codes are found inside them</span>` : '<span>starts reading your documents in a minute</span>';
@@ -1644,26 +1661,14 @@ $('psem').onclick = () => {
 $('psetup').onclick = () => { $('pop').hidden = true; openSetup(false); };
 $('ptray').onclick = () => setPrefs({ tray_start: !setting('tray_start', false) });
 $('pcap').onclick = e => { if (e.target.id === 'pretry') { setPrefs({ perf_cap: 0 }).then(() => { computeCaps(); toast('Orbis will try the smoother settings again'); }); } };
-$('psaver').onclick = async () => {
-  const on = !setting('saver', false);
-  await setPrefs({ saver: on });
-  if (setting('saver', false) === on) toast(on ? `Orbis is now the screen saver, after ${setting('saver_minutes', 10)} idle minutes` : 'Orbis is no longer the screen saver');
+// the screen saver in one row: OFF, or the idle minutes before Orbis comes on
+$('psvmin').onclick = async e => {
+  const b = e.target.closest('[data-svmin]'); if (!b) return;
+  const m = +b.dataset.svmin, was = setting('saver', false);
+  await setPrefs(m ? { saver: true, saver_minutes: m } : { saver: false });
+  if (!m && was) toast('Orbis is no longer the screen saver');
+  else if (m && !was && setting('saver', false)) toast(`Orbis is now the screen saver, after ${m} idle minute${m > 1 ? 's' : ''}`);
 };
-// Away lock: one switch for the Orbis screen saver after 1 idle minute + Windows' "On resume, display logon
-// screen". Off puts the wait back to what it was.
-$('paway').onclick = async () => {
-  const S = st.settings, on = S.saver && S.saver_lock && S.saver_minutes === 1;
-  if (!on) {
-    try { localStorage.setItem('orbis.awayPrev', JSON.stringify({ saver: S.saver, minutes: S.saver_minutes, lock: S.saver_lock })); } catch { /* fine */ }
-    await setPrefs({ saver: true, saver_minutes: 1, saver_lock: true });
-    toast('Away lock on: Orbis after 1 idle minute, then Windows asks for your password');
-  } else {
-    let prev = null; try { prev = JSON.parse(localStorage.getItem('orbis.awayPrev') || 'null'); } catch { /* none */ }
-    await setPrefs({ saver: prev ? prev.saver : true, saver_minutes: prev && prev.minutes !== 1 ? prev.minutes : 15, saver_lock: prev ? !!prev.lock && prev.minutes !== 1 : false });
-    toast('Away lock off');
-  }
-};
-$('psvmin').onclick = e => { const b = e.target.closest('[data-svmin]'); if (b) setPrefs({ saver_minutes: +b.dataset.svmin }); };
 $('plock').onclick = () => { $('pop').hidden = true; $('gear').setAttribute('aria-expanded', 'false'); invoke('orbis_lock'); };
 $('psvlock').onclick = () => setPrefs({ saver_lock: !setting('saver_lock', false) });
 $('psvprev').onclick = () => { $('pop').hidden = true; $('gear').setAttribute('aria-expanded', 'false'); invoke('start_saver'); };
@@ -1856,7 +1861,7 @@ function renderVoicePrefs() {
   else line.innerHTML = m === 'push' ? '<span>Press</span> Ctrl+Alt+Space <span>anywhere, or the mic in the search box, and speak.</span>'
     : m === 'wake' ? '<span>Say</span> “Orbis” <span>and what you want. The mic is on while Orbis is open on screen; Ctrl+Alt+Space works too.</span>' : '';
 }
-function openVoicePrefs() { $('pop').hidden = false; $('gear').setAttribute('aria-expanded', 'true'); renderVoicePrefs(); $('pvoice').scrollIntoView({ block: 'nearest' }); }
+function openVoicePrefs() { openPrefs('voice'); renderVoicePrefs(); }
 function installVoice() { if (voice.installing) return; voice.installing = true; voice.msg = 'Starting…'; voice.pct = 2; invoke('voice_install'); renderVoicePrefs(); }
 $('pvoice').onclick = async e => {
   const b = e.target.closest('[data-voice]'); if (!b) return;
@@ -1975,7 +1980,7 @@ $('ntrack').addEventListener('click', e => {
 });
 function renderFeeds() {
   const on = setting('news', false), feeds = setting('news_feeds', []);
-  $('pnews').setAttribute('aria-pressed', String(on)); $('pnews').textContent = 'News ticker: ' + (on ? 'ON' : 'OFF');
+  $('pnews').setAttribute('aria-pressed', String(on));
   $('pfeeds').innerHTML = !on ? '' : `<div class="feeds">${feeds.map((f, i) => `<span class="feed" title="${esc(f)}">${esc(hostName(f))}<button type="button" data-rmfeed="${i}" aria-label="Remove ${esc(f)}">×</button></span>`).join('')}</div>
     <div class="wkey"><input id="feedurl" placeholder="Add a feed: https://…/rss" spellcheck="false" autocomplete="off"><button type="button" data-addfeed>ADD</button></div>`;
 }
