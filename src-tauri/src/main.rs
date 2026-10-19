@@ -93,8 +93,7 @@ struct Settings {
     saver: bool,
     #[serde(default = "ten")]
     saver_minutes: u32,
-    /// the idle screen saver asks for the password when it ends (Windows' "On resume, display logon
-    /// screen", and Orbis locks too when it ends the screen saver itself)
+    /// the idle screen saver asks for the password when it ends (Orbis locks the PC as it ends)
     #[serde(default)]
     saver_lock: bool,
     /// set by the UI when this PC could not keep the motion smooth: 1 = no 60 fps, 2 = also lite effects
@@ -505,13 +504,10 @@ fn orbis_lock(app: AppHandle) {
 }
 
 mod handoff {
-    use std::sync::atomic::{AtomicIsize, Ordering};
     const RUNNING: &str = "Local\\NebuByte.Orbis.Running";
     const GO: &str = "Local\\NebuByte.Orbis.SaverGo";
-    const DONE: &str = "Local\\NebuByte.Orbis.SaverDone";
     const SYNCHRONIZE: u32 = 0x0010_0000;
     const EVENT_MODIFY_STATE: u32 = 0x0002;
-    static DONE_H: AtomicIsize = AtomicIsize::new(0);
 
     #[link(name = "kernel32")]
     extern "system" {
@@ -520,7 +516,6 @@ mod handoff {
         fn CreateEventW(sa: *const std::ffi::c_void, manual: i32, initial: i32, name: *const u16) -> isize;
         fn OpenEventW(access: u32, inherit: i32, name: *const u16) -> isize;
         fn SetEvent(h: isize) -> i32;
-        fn ResetEvent(h: isize) -> i32;
         fn WaitForSingleObject(h: isize, ms: u32) -> u32;
         fn CloseHandle(h: isize) -> i32;
     }
@@ -539,7 +534,6 @@ mod handoff {
     pub fn serve(on_request: impl Fn() + Send + 'static) {
         unsafe {
             CreateMutexW(std::ptr::null(), 0, w(RUNNING).as_ptr()); // held until Orbis exits
-            DONE_H.store(CreateEventW(std::ptr::null(), 1, 1, w(DONE).as_ptr()), Ordering::SeqCst);
             let go = CreateEventW(std::ptr::null(), 0, 0, w(GO).as_ptr());
             if go == 0 {
                 return;
@@ -551,41 +545,21 @@ mod handoff {
             });
         }
     }
-    /// The screen saver started or ended; a waiting copy quits when it ends.
-    pub fn saver_running(on: bool) {
-        let h = DONE_H.load(Ordering::SeqCst);
-        if h != 0 {
-            unsafe {
-                if on {
-                    ResetEvent(h);
-                } else {
-                    SetEvent(h);
-                }
-            }
-        }
-    }
-    /// The copy Windows started: when Orbis is already open, hand over to it and wait for the end.
+    /// The copy Windows started: when Orbis is already open, ask it to be the screen saver and end at once.
+    /// Windows runs a screen saver on its own empty "Screen-saver" desktop and shows the normal desktop again
+    /// when the .scr ends - so ending is what brings the open Orbis (on the normal desktop) into view. Waiting
+    /// here kept that grey desktop up, with nothing on it to notice the mouse or keys.
     pub fn forward() -> bool {
         if !running() {
             return false;
         }
         unsafe {
             let go = OpenEventW(EVENT_MODIFY_STATE, 0, w(GO).as_ptr());
-            let done = OpenEventW(EVENT_MODIFY_STATE | SYNCHRONIZE, 0, w(DONE).as_ptr());
-            if go == 0 || done == 0 {
-                for h in [go, done] {
-                    if h != 0 {
-                        CloseHandle(h);
-                    }
-                }
+            if go == 0 {
                 return false;
             }
-            ResetEvent(done);
             SetEvent(go);
-            // until the screen saver ends, or Orbis closes
-            while WaitForSingleObject(done, 1000) != 0 && running() {}
             CloseHandle(go);
-            CloseHandle(done);
         }
         true
     }
@@ -611,7 +585,7 @@ fn enter_saver(app: &AppHandle) {
     if sv.active.swap(true, Ordering::SeqCst) {
         return;
     }
-    handoff::saver_running(true);
+    windows_saver_timer(false);
     if let Some(w) = main_window(app) {
         sv.was_min.store(w.is_minimized().unwrap_or(false), Ordering::SeqCst);
         sv.was_hidden.store(!w.is_visible().unwrap_or(true), Ordering::SeqCst);
@@ -624,6 +598,21 @@ fn enter_saver(app: &AppHandle) {
     let _ = app.emit("saver", true);
     let _ = app.emit("orbis-lock", sv.lock.load(Ordering::SeqCst));
     nudge_companion(app);
+    // Windows is still switching back from its screen-saver desktop: take the keys once it has
+    {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            for ms in [400, 1200] {
+                std::thread::sleep(Duration::from_millis(ms));
+                if !app.state::<Saver>().active.load(Ordering::SeqCst) {
+                    return;
+                }
+                if let Some(w) = main_window(&app) {
+                    let _ = w.set_focus();
+                }
+            }
+        });
+    }
     // catch up on indexing while nobody is using the PC
     let app = app.clone();
     std::thread::spawn(move || {
@@ -647,6 +636,17 @@ fn enter_saver(app: &AppHandle) {
     });
 }
 
+/// Windows' own screen-saver timer, for this session only (nothing is saved): paused while Orbis shows its
+/// screen saver, or Windows would start Orbis.scr again every few idle minutes and flip to its empty desktop.
+/// Back on, it follows the setting again.
+fn windows_saver_timer(on: bool) {
+    let active = on && {
+        use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+        RegKey::predef(HKEY_CURRENT_USER).open_subkey(DESKTOP_KEY).and_then(|k| k.get_value::<String, _>("ScreenSaveActive")).is_ok_and(|v| v == "1")
+    };
+    unsafe { SystemParametersInfoW(0x0011, active as u32, std::ptr::null_mut(), 0) };
+}
+
 /// The screen saver, now (the Preview button).
 #[tauri::command]
 fn start_saver(app: AppHandle) {
@@ -665,7 +665,7 @@ fn exit_saver(app: AppHandle) {
         unsafe { LockWorkStation() };
     }
     let _ = app.emit("orbis-lock", false);
-    handoff::saver_running(false);
+    windows_saver_timer(true);
     if sv.only.load(Ordering::SeqCst) {
         app.state::<sem::Sem>().stop();
         app.exit(0);
@@ -706,9 +706,10 @@ extern "system" {
 }
 /// Make Orbis the Windows screen saver (or stop being it). Per user, no admin rights needed. The
 /// screen saver that was set before is remembered and comes back when Orbis stops being it.
-/// secure: Windows' "On resume, display logon screen" (ScreenSaverIsSecure), so the sign-in comes when the
-/// screen saver ends
-fn apply_screensaver(on: bool, minutes: u32, secure: bool) -> Result<(), String> {
+/// Windows' own "On resume, display logon screen" stays off while Orbis is the screen saver: Orbis.scr hands
+/// over to the open Orbis and ends at once, and Windows would lock right then. Orbis locks when its screen
+/// saver ends instead (saver_lock).
+fn apply_screensaver(on: bool, minutes: u32) -> Result<(), String> {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
     let (k, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(DESKTOP_KEY).map_err(|e| e.to_string())?;
     let ours = saver_file().display().to_string();
@@ -725,7 +726,7 @@ fn apply_screensaver(on: bool, minutes: u32, secure: bool) -> Result<(), String>
         k.set_value("SCRNSAVE.EXE", &ours).map_err(|e| e.to_string())?;
         k.set_value("ScreenSaveActive", &"1").map_err(|e| e.to_string())?;
         k.set_value("ScreenSaveTimeOut", &(minutes.max(1) * 60).to_string()).map_err(|e| e.to_string())?;
-        k.set_value("ScreenSaverIsSecure", &if secure { "1" } else { "0" }).map_err(|e| e.to_string())?;
+        k.set_value("ScreenSaverIsSecure", &"0").map_err(|e| e.to_string())?;
     } else if is_ours {
         let before: serde_json::Value = std::fs::read_to_string(&prev_file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let exe = before["exe"].as_str().unwrap_or("");
@@ -746,7 +747,7 @@ fn apply_screensaver(on: bool, minutes: u32, secure: bool) -> Result<(), String>
         SystemParametersInfoW(0x0011, active as u32, std::ptr::null_mut(), 2);
         if on {
             SystemParametersInfoW(0x000F, minutes.max(1) * 60, std::ptr::null_mut(), 2);
-            SystemParametersInfoW(0x0077, secure as u32, std::ptr::null_mut(), 2); // SPI_SETSCREENSAVESECURE
+            SystemParametersInfoW(0x0077, 0, std::ptr::null_mut(), 2); // SPI_SETSCREENSAVESECURE
         }
     }
     Ok(())
@@ -1136,8 +1137,8 @@ fn update_settings(patch: serde_json::Value, app: AppHandle) -> Result<Settings,
             app.state::<voice::Voice>().stop();
         }
     }
-    if after.saver != before.saver || (after.saver && (after.saver_minutes != before.saver_minutes || after.saver_lock != before.saver_lock)) {
-        apply_screensaver(after.saver, after.saver_minutes, after.saver_lock)?;
+    if after.saver != before.saver || (after.saver && after.saver_minutes != before.saver_minutes) {
+        apply_screensaver(after.saver, after.saver_minutes)?;
     }
     sync_tray(&app);
     if !after.semantic || after.sem_device != before.sem_device {
@@ -1476,7 +1477,7 @@ fn restore_windows_settings(app: &AppHandle) {
     if s.saver {
         let current: String = RegKey::predef(HKEY_CURRENT_USER).open_subkey(DESKTOP_KEY).and_then(|k| k.get_value("SCRNSAVE.EXE")).unwrap_or_default();
         if current.is_empty() {
-            let _ = apply_screensaver(true, s.saver_minutes, s.saver_lock);
+            let _ = apply_screensaver(true, s.saver_minutes);
         } else if !current.eq_ignore_ascii_case(&saver_file().display().to_string()) {
             s.saver = false;
         } else {
@@ -1529,6 +1530,9 @@ fn set_theme(theme: String, st: State<RwLock<Settings>>) {
 /// EXIT: close Orbis completely (the descriptive search sidecar goes with it).
 #[tauri::command]
 fn quit_app(app: AppHandle) {
+    if app.state::<Saver>().active.load(Ordering::SeqCst) {
+        windows_saver_timer(true);
+    }
     app.state::<sem::Sem>().stop();
     app.exit(0);
 }
