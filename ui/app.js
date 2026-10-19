@@ -27,18 +27,7 @@ const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const hash = (i, s) => { const x = Math.sin(i * 12.9898 + s * 78.233) * 43758.5453; return x - Math.floor(x); };
 
 // ---------------------------------------------------------------- themes
-// heat = the warm glow of recently changed folders; file types get hue-shifted shades of acc
-const THEMES = {
-  ice:      { label: 'Ice',       bg: '#020b1c', bg2: '#0b2d5c', grid: '#0a1c37', web: '169,216,255', acc: '#8fd3ff', lit: '#f4fbff', ink: '#d7e9fb', dim: '#55769a', panel: 'rgba(5,20,44,.86)', line: '#1b3f68', heat: '#ffc46b' },
-  stark:    { label: 'Stark',     bg: '#0b0603', bg2: '#4a2408', grid: '#21140a', web: '255,205,150', acc: '#ffb04a', lit: '#fff4e2', ink: '#f3e3cf', dim: '#8d6a48', panel: 'rgba(24,13,5,.86)', line: '#4a2e14', heat: '#ff5a36' },
-  matrix:   { label: 'Matrix',    bg: '#010e09', bg2: '#06402a', grid: '#08231a', web: '150,245,205', acc: '#3ef0a5', lit: '#eafff6', ink: '#d2f3e5', dim: '#4c8a70', panel: 'rgba(3,24,16,.86)', line: '#134a35', heat: '#e2ff5c' },
-  alert:    { label: 'Red alert', bg: '#100207', bg2: '#4d0a1f', grid: '#260a14', web: '255,170,190', acc: '#ff5470', lit: '#fff0f3', ink: '#f6dbe1', dim: '#97566a', panel: 'rgba(28,5,12,.86)', line: '#521a2b', heat: '#ffcf5c' },
-  nebula:   { label: 'Nebula',    bg: '#07041a', bg2: '#2c1666', grid: '#170f36', web: '205,184,255', acc: '#a982ff', lit: '#f6f1ff', ink: '#e2d9ff', dim: '#6d62a0', panel: 'rgba(15,9,40,.86)', line: '#33266a', heat: '#ff7ad9' },
-  graphite: { label: 'Graphite',  bg: '#0a0b0d', bg2: '#262a31', grid: '#16181c', web: '210,215,222', acc: '#e6e9ee', lit: '#ffffff', ink: '#e2e5e9', dim: '#6c717b', panel: 'rgba(20,22,26,.88)', line: '#33373f', heat: '#ffb86b' },
-  solar:    { label: 'Solar',     bg: '#06121a', bg2: '#0d3b4a', grid: '#0b222c', web: '160,230,230', acc: '#ffd25a', lit: '#fffbe8', ink: '#dcefee', dim: '#5b8a90', panel: 'rgba(6,26,34,.88)', line: '#1d4652', heat: '#ff7b3a' },
-  // light but easy on the eyes: an overcast grey-blue, no pure white anywhere
-  daylight: { label: 'Daylight',  bg: '#bcc5d1', bg2: '#c9d1dc', grid: '#b0bac6', web: '28,54,90', acc: '#1a58b8', lit: '#0a2142', ink: '#18283c', dim: '#4c5c71', panel: 'rgba(200,209,220,.95)', line: '#9aa7b8', heat: '#b84f00', light: true },
-};
+// THEMES lives in themes.js (the second screen uses it too)
 let themeKey = 'ice', theme = THEMES.ice, sprites = null, tints = {};
 const rgbOf = hex => { const v = parseInt(hex.slice(1), 16); return `${v >> 16},${v >> 8 & 255},${v & 255}`; };
 // rotate a colour's hue (and give grey themes a little colour) - the file-type shades
@@ -81,6 +70,7 @@ function applyTheme(key, save) {
   litVer++; renderSwatches(); drawBackdrop();
   if (typeof ensureIcons === 'function' && dockApps.length) ensureIcons([...dockApps, ...apps]).then(() => { renderDock(); if (hasQuery()) renderResults(); });
   if (st && save) invoke('set_theme', { theme: themeKey }).catch(() => {});
+  window.__TAURI__.event.emit('orbis-theme', themeKey).catch(() => {});   // the other screens follow
   if (typeof renderResults === 'function' && hasQuery()) renderResults();
 }
 function renderSwatches() {
@@ -794,6 +784,20 @@ $('qlh').addEventListener('click', e => {
   const b = e.target.closest('[data-ql]'); if (!b || !qlFor) return;
   if (b.dataset.ql === 'close') closeQuick(); else act(b.dataset.ql, qlFor);
 });
+
+// the other screens show a large preview of what this screen points at: the picked result, or the
+// one under the arrows
+let compKey = '';
+setInterval(() => {
+  const h = selHit || (hasQuery() || ttMode ? rows[cursor] : null);
+  const ok = !!h && !!(h.node || h.path) && !h.app && !h.web && !h.cmd && h.kind !== K.ROOT && h.kind !== K.DRIVE;
+  const key = ok ? hitPath(h) : '';
+  if (key === compKey) return;
+  compKey = key;
+  window.__TAURI__.event.emit('orbis-focus', ok ? { path: key, name: h.name || key.split('\\').pop(), kind: h.kind || K.FILE, size: h.size || 0, mtime: h.mtime || 0, id: h.node ? h.node.id : null } : null).catch(() => {});
+}, 250);
+// typing on another screen lands here
+listen('type-key', e => { const q = $('q'); q.focus(); q.value += e.payload; q.setSelectionRange(q.value.length, q.value.length); q.dispatchEvent(new Event('input')); });
 
 let tt; function toast(m) { const t = $('toast'); t.textContent = m; t.hidden = false; clearTimeout(tt); tt = setTimeout(() => t.hidden = true, 2400); }
 
@@ -1517,6 +1521,8 @@ function renderPrefs() {
   document.querySelectorAll('[data-svmin]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.svmin === S.saver_minutes)));
   renderFeeds(); renderVoicePrefs();
   $('plive').setAttribute('aria-pressed', String(!!S.live)); $('plive').textContent = 'Live activity: ' + (S.live ? 'ON' : 'OFF');
+  $('pcomp').setAttribute('aria-pressed', String(!!S.companion)); $('pcomp').textContent = 'Other screens: ' + (S.companion ? 'ON' : 'OFF');
+  $('pcomp').title = 'Orbis puts its panels on your other screens while this one shows the globe (full screen only)';
   $('psem').setAttribute('aria-pressed', String(!!(S.semantic && e.available)));
   $('psem').disabled = !caps.sem && !S.semantic; $('psem').title = caps.sem ? '' : caps.why.sem;
   $('psem').textContent = e.installing ? 'Search by meaning: installing…' : !e.available ? 'Search by meaning: install' : 'Search by meaning: ' + (S.semantic ? 'ON' : 'OFF');
@@ -1525,6 +1531,7 @@ function renderPrefs() {
 $('pfps').onclick = e => { const b = e.target.closest('[data-fps]'); if (b) setPrefs({ fps: b.dataset.fps }); };
 $('pvis').onclick = e => { const b = e.target.closest('[data-vis]'); if (b) setPrefs({ visuals: b.dataset.vis }); };
 $('plive').onclick = () => setPrefs({ live: !setting('live', true) });
+$('pcomp').onclick = () => setPrefs({ companion: !setting('companion', false) });
 $('psem').onclick = () => {
   const e = st && st.sem || {};
   if (e.installing) return;

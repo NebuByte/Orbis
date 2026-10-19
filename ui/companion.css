@@ -1,0 +1,99 @@
+/* The second screen: Orbis's panels on another monitor. Same theme colours as the main view (style.css
+   provides them and the preview styles); this file only lays the panels out. */
+body.companion{overflow:hidden;display:grid;grid-template-rows:auto 1fr;padding:22px 26px 26px;gap:18px;height:100vh;
+  background:radial-gradient(ellipse 70% 60% at 50% 40%,color-mix(in srgb,var(--bg2) 45%,transparent),transparent 75%),var(--bg)}
+.cbar{display:grid;grid-template-columns:1fr auto 1fr;align-items:center}
+.cclock{display:flex;flex-direction:column;align-items:center;gap:2px}
+.cclock b{font:300 26px "Bahnschrift Light",Bahnschrift,var(--f-hd);letter-spacing:.08em;color:var(--lit)}
+.cclock b small{font:600 10px var(--f-hd);letter-spacing:.14em;color:var(--acc);margin-left:5px;vertical-align:4px}
+.cclock span{font:600 9.5px var(--f-hd);letter-spacing:.3em;color:var(--dim)}
+.cnote{justify-self:end;font:600 9.5px var(--f-hd);letter-spacing:.3em;color:var(--dim)}
+
+.cgrid{min-height:0;display:grid;gap:16px;grid-template-columns:minmax(260px,300px) minmax(0,1fr) minmax(280px,360px);grid-template-rows:minmax(0,1fr) minmax(0,1fr);
+  grid-template-areas:"health focus today" "health focus news"}
+.health{grid-area:health}.focus{grid-area:focus}.today{grid-area:today}.news{grid-area:news}
+.card{min-height:0;display:flex;flex-direction:column;gap:12px;padding:16px 18px;border-radius:14px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);overflow:hidden}
+.card h2{margin:0;font:700 9.5px var(--f-hd);letter-spacing:.24em;color:var(--dim)}
+
+/* health */
+.rings{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.ring{display:grid;justify-items:center;gap:4px}
+.ring svg{width:100%;max-width:112px;aspect-ratio:1}
+.ring .trk{fill:none;stroke:color-mix(in srgb,var(--acc) 14%,transparent);stroke-width:7}
+.ring .val{fill:none;stroke:var(--acc);stroke-width:7;stroke-linecap:round;transition:stroke-dashoffset .6s ease}
+.ring text{font:600 17px var(--f-hd);fill:var(--lit);text-anchor:middle;dominant-baseline:central}
+.ring b{font:700 9px var(--f-hd);letter-spacing:.2em;color:var(--acc)}
+.ring small{font:10px var(--f-mono);color:var(--dim)}
+.spark{display:grid;gap:4px}
+.spark svg{width:100%;height:54px}
+.spark polyline{fill:none;stroke:var(--acc);stroke-width:1.6;vector-effect:non-scaling-stroke}
+.spark small,.drv small,.facts span{font:600 8.5px var(--f-hd);letter-spacing:.18em;color:var(--dim)}
+.drives{display:grid;gap:9px}
+.drv{display:grid;gap:4px}
+.drv div{display:flex;justify-content:space-between;font:11px var(--f-mono);color:var(--ink)}
+.drv i{display:block;height:5px;border-radius:3px;background:color-mix(in srgb,var(--acc) 14%,transparent);overflow:hidden}
+.drv i b{display:block;height:100%;background:var(--acc)}
+.facts{margin-top:auto;display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font:11px var(--f-mono);color:var(--ink)}
+
+/* what the main screen points at, or the day's newest changes */
+.fhead{display:grid;gap:4px}
+.fmeta{font:10.5px var(--f-mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fmeta b{font:600 15px var(--f-ui);color:var(--lit);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fbody{flex:1;min-height:0;overflow:auto;display:flex;border-radius:10px}
+.fbody>*{flex:1;min-width:0}
+.fbody .qli{border-radius:10px}
+.recent{display:grid;gap:2px;align-content:start}
+.recent div{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:6px 8px;border-radius:6px}
+.recent div:hover{background:color-mix(in srgb,var(--acc) 7%,transparent)}
+.recent .k{font:600 8.5px var(--f-mono);color:var(--acc);text-align:right}
+.recent span{display:grid;min-width:0}
+.recent span b{font:500 12.5px var(--f-ui);color:var(--lit);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.recent span small{font:10px var(--f-mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.recent em{font:normal 10px var(--f-mono);color:var(--dim)}
+.cempty{margin:auto;text-align:center;color:var(--dim);font:13px var(--f-ui)}
+
+/* today */
+.tsum{margin:0;font:13px/1.5 var(--f-ui);color:var(--ink)}
+.tsum b{color:var(--lit)}
+.today .tth{height:70px}
+.tfold{margin:0;padding:0;list-style:none;display:grid;gap:5px;overflow:auto}
+.tfold li{display:flex;justify-content:space-between;gap:10px;font:11.5px var(--f-ui);color:var(--ink)}
+.tfold li span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tfold li em{font:normal 10.5px var(--f-mono);color:var(--acc)}
+
+/* news */
+.nlist{margin:0;padding:0;list-style:none;display:grid;gap:2px;overflow:auto;align-content:start}
+.nlist li button{width:100%;text-align:left;border:0;background:transparent;padding:7px 8px;border-radius:6px;cursor:pointer;display:grid;gap:2px}
+.nlist li button:hover{background:color-mix(in srgb,var(--acc) 7%,transparent)}
+.nlist b{font:500 12.5px/1.35 var(--f-ui);color:var(--lit)}
+.nlist small{font:600 8.5px var(--f-hd);letter-spacing:.18em;color:var(--acc)}
+
+/* with more than one other screen they share the panels out */
+body[data-role=focus] .health,body[data-role=focus] .news,body[data-role=status] .focus,body[data-role=status] .today{display:none}
+body[data-role=focus] .cgrid{grid-template-columns:minmax(0,1fr) minmax(280px,380px);grid-template-areas:"focus today" "focus today"}
+body[data-role=status] .cgrid{grid-template-columns:minmax(280px,420px) minmax(0,1fr);grid-template-areas:"health news" "health news"}
+body[data-role=status] .cgrid.nonews{grid-template-columns:minmax(0,520px);justify-content:center;grid-template-areas:"health" "health"}
+body[data-role=clock]{grid-template-rows:auto 1fr}
+body[data-role=clock] .cgrid{display:none}
+
+/* a portrait or narrow screen: one column, top to bottom */
+@media (orientation:portrait),(max-width:1100px){
+  body.companion{overflow:auto;height:auto;min-height:100vh}
+  .cgrid,.cgrid.nonews,body[data-role] .cgrid{grid-template-columns:minmax(0,1fr);grid-template-rows:auto;justify-content:stretch;
+    grid-template-areas:"focus" "today" "health" "news"}
+  .focus{min-height:55vh}
+  .today,.health,.news{min-height:auto}
+  .nlist,.tfold{max-height:40vh}
+}
+
+/* screen saver: a big clock and the PC's health, nothing else */
+body.companion.saver{grid-template-rows:1fr;cursor:none}
+body.companion.saver .cbar,body.companion.saver .cgrid{display:none}
+.csaver{display:grid;place-content:center;justify-items:center;gap:14px}
+.shealth{flex-wrap:wrap;justify-content:center}
+.sclock{display:flex;align-items:flex-start;gap:10px}
+.sclock b{font:200 min(22vw,190px)/1 "Bahnschrift Light",Bahnschrift,var(--f-hd);color:var(--lit);letter-spacing:.02em;text-shadow:0 0 40px color-mix(in srgb,var(--acc) 35%,transparent)}
+.sclock small{font:600 min(3vw,26px) var(--f-hd);letter-spacing:.14em;color:var(--acc);margin-top:.6em}
+.sdate{font:600 min(1.6vw,15px) var(--f-hd);letter-spacing:.34em;color:var(--acc)}
+.shealth{display:flex;gap:34px;margin-top:22px;font:12px var(--f-mono);color:var(--dim)}
+.shealth b{display:block;font:600 22px var(--f-hd);color:var(--lit);text-align:center}

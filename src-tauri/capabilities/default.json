@@ -1,8 +1,9 @@
 {
   "identifier": "default",
-  "description": "Orbis main window: core APIs (events) plus the app's own commands",
+  "description": "Orbis main window and its views on other screens: core APIs (events) plus the app's own commands",
   "windows": [
-    "main"
+    "main",
+    "companion-*"
   ],
   "permissions": [
     "core:default",

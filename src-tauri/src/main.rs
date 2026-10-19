@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod apps;
+mod companion;
 mod env;
 mod index;
 mod news;
@@ -104,6 +105,9 @@ struct Settings {
     /// while Orbis is open)
     #[serde(default = "off")]
     voice: String,
+    /// other screens: Orbis's panels there while the main screen shows the globe (full screen only)
+    #[serde(default)]
+    companion: bool,
 }
 fn off() -> String {
     "off".into()
@@ -330,6 +334,11 @@ fn get(s: &Shared) -> Result<Arc<Index>, String> {
 
 // ---------------------------------------------------------------- window: kiosk or windowed
 
+/// place the other screens' views right now (from a thread: windows are not made inside a command)
+fn nudge_companion(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || companion::sync(&app));
+}
 fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window("main")
 }
@@ -576,6 +585,7 @@ fn enter_saver(app: &AppHandle) {
         let _ = w.set_focus();
     }
     let _ = app.emit("saver", true);
+    nudge_companion(app);
     // catch up on indexing while nobody is using the PC
     let app = app.clone();
     std::thread::spawn(move || {
@@ -628,6 +638,7 @@ fn exit_saver(app: AppHandle) {
         }
     }
     let _ = app.emit("saver", false);
+    nudge_companion(&app);
 }
 
 const DESKTOP_KEY: &str = r"Control Panel\Desktop";
@@ -1086,6 +1097,10 @@ fn update_settings(patch: serde_json::Value, app: AppHandle) -> Result<Settings,
     if after.semantic && (!before.semantic || after.doc_roots != before.doc_roots || after.sem_device != before.sem_device) {
         let _ = sem::Sem::start_index(&doc_roots(&after), &after.sem_device);
     }
+    if after.companion != before.companion {
+        nudge_companion(&app);
+    }
+    let _ = app.emit("prefs-changed", ()); // the other screens follow (news, theme...)
     Ok(after)
 }
 
@@ -1440,9 +1455,12 @@ fn set_kiosk(on: bool, app: AppHandle, st: State<RwLock<Settings>>) -> bool {
     if let Some(w) = main_window(&app) {
         apply_kiosk(&w, on);
     }
-    let mut s = st.write().unwrap();
-    s.kiosk = on;
-    save_settings(&s);
+    {
+        let mut s = st.write().unwrap();
+        s.kiosk = on;
+        save_settings(&s);
+    }
+    nudge_companion(&app);
     on
 }
 
@@ -1551,6 +1569,7 @@ fn main() {
             if settings.semantic && ss.available && !ss.live && now() - ss.built > SEM_REFRESH_AFTER_SECS {
                 let _ = sem::Sem::start_index(&doc_roots(&settings), &settings.sem_device);
             }
+            companion::start(h.clone());
             start_index(h, false);
             Ok(())
         })
@@ -1559,13 +1578,25 @@ fn main() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = ev {
                 api.prevent_close();
                 let _ = w.hide();
+                if w.label().starts_with(companion::PREFIX) {
+                    // closing another screen's view (Alt+F4) turns them off; the setting brings them back
+                    let app = w.app_handle().clone();
+                    {
+                        let st = app.state::<RwLock<Settings>>();
+                        let mut s = st.write().unwrap();
+                        s.companion = false;
+                        save_settings(&s);
+                    }
+                    let _ = app.emit("prefs-changed", ());
+                    nudge_companion(&app);
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
             news::news, news::check_feed, news::open_link, preview::preview_text, preview::preview_office, folder_items, activity, reclaim_report, recycle_items, drag_out, answer,
             workspaces::workspaces, workspaces::save_workspace, workspaces::delete_workspace, workspaces::open_workspace, scope_options, check_folder, status, base_graph, search, describe, describe_warm, reindex_docs, details, open_item, reveal_item,
             vscode_item, rebuild, apps_search, apps_top, app_icons, pin_app, run_command, set_autostart, launch_app, sys_stats, set_kiosk, set_theme, quit_app, system_profile, install_engine, update_settings, exit_saver, start_saver,
-            voice::voice_status, voice::voice_hear, voice::voice_warm, voice::voice_install,
+            voice::voice_status, voice::voice_hear, voice::voice_warm, voice::voice_install, companion::companion_type,
             win_minimize, win_toggle_maximize, win_hide
         ])
         .build(tauri::generate_context!())

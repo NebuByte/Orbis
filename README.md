@@ -90,6 +90,10 @@ what changed, where, and when. Any key, click or mouse movement brings you back.
 - **Drag out.** Drag a result into Explorer, an email or a chat app.
 - **You choose what it searches.** File types by group, each one switchable, plus places to leave out
   (Windows, Program Files, AppData...). Changes apply at once, without a re-scan.
+- **Other screens.** With more screens connected, each one gets Orbis's panels while the main screen keeps the
+  globe: a large preview of what you point at, today's activity, the PC's health and the news. Any size,
+  resolution, arrangement or portrait screen; with several, they share the panels out. The screen saver
+  covers every screen.
 - **Live activity.** When a file changes, its folder lights up.
 - **News ticker (optional).** Headlines from RSS feeds you choose, along the bottom.
 - **In the tray.** Closing the window hides Orbis in the tray; it can start with Windows, quietly.

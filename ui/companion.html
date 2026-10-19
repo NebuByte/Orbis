@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Orbis · second screen</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="companion.css">
+</head>
+<body class="companion">
+<header class="cbar">
+  <div class="brand">
+    <svg width="20" height="20" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="3" fill="currentColor"/><circle cx="11" cy="11" r="8" fill="none" stroke="var(--acc)" stroke-width="1" stroke-dasharray="3 2"/></svg>
+    <span>ORBIS</span>
+  </div>
+  <div class="cclock"><b id="clock">--:--</b><span id="date"></span></div>
+  <div class="cnote" id="cnote">SECOND SCREEN</div>
+</header>
+
+<main class="cgrid">
+  <section class="card health" aria-labelledby="hH">
+    <h2 id="hH">SYSTEM HEALTH</h2>
+    <div class="rings" id="rings"></div>
+    <div class="spark"><svg id="spark" viewBox="0 0 300 54" preserveAspectRatio="none" aria-hidden="true"><polyline points="" /></svg><small>PROCESSOR · LAST 2 MINUTES</small></div>
+    <div class="drives" id="drives"></div>
+    <div class="facts" id="facts"></div>
+  </section>
+
+  <section class="card focus" aria-labelledby="fH">
+    <div class="fhead"><h2 id="fH">RECENT CHANGES</h2><div class="fmeta" id="fmeta"></div></div>
+    <div class="fbody" id="fbody"></div>
+  </section>
+
+  <section class="card today" aria-labelledby="tH">
+    <h2 id="tH">TODAY</h2>
+    <p class="tsum" id="tsum">—</p>
+    <div class="tth" id="thours" title="Changes per hour"></div>
+    <div class="tthl"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+    <ol class="tfold" id="tfold"></ol>
+  </section>
+
+  <section class="card news" id="newsCard" aria-labelledby="nH">
+    <h2 id="nH">NEWS</h2>
+    <ul class="nlist" id="nlist"></ul>
+  </section>
+</main>
+
+<div class="csaver" id="csaver" hidden>
+  <div class="sclock"><b id="sclock">--:--</b><small id="sampm"></small></div>
+  <div class="sdate" id="sdate"></div>
+  <div class="shealth" id="shealth"></div>
+</div>
+<script src="themes.js"></script>
+<script src="companion.js"></script>
+</body>
+</html>
