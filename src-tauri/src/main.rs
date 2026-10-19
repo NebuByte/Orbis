@@ -93,7 +93,8 @@ struct Settings {
     saver: bool,
     #[serde(default = "ten")]
     saver_minutes: u32,
-    /// the idle screen saver locks the PC (Windows' lock screen) when it ends
+    /// the idle screen saver asks for the password when it ends (Windows' "On resume, display logon
+    /// screen", and Orbis locks too when it ends the screen saver itself)
     #[serde(default)]
     saver_lock: bool,
     /// set by the UI when this PC could not keep the motion smooth: 1 = no 60 fps, 2 = also lite effects
@@ -705,7 +706,9 @@ extern "system" {
 }
 /// Make Orbis the Windows screen saver (or stop being it). Per user, no admin rights needed. The
 /// screen saver that was set before is remembered and comes back when Orbis stops being it.
-fn apply_screensaver(on: bool, minutes: u32) -> Result<(), String> {
+/// secure: Windows' "On resume, display logon screen" (ScreenSaverIsSecure), so the sign-in comes when the
+/// screen saver ends
+fn apply_screensaver(on: bool, minutes: u32, secure: bool) -> Result<(), String> {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
     let (k, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(DESKTOP_KEY).map_err(|e| e.to_string())?;
     let ours = saver_file().display().to_string();
@@ -715,13 +718,14 @@ fn apply_screensaver(on: bool, minutes: u32) -> Result<(), String> {
     let mut active = on;
     if on {
         if !is_ours {
-            let before = serde_json::json!({ "exe": current, "active": k.get_value::<String, _>("ScreenSaveActive").unwrap_or_default() });
+            let before = serde_json::json!({ "exe": current, "active": k.get_value::<String, _>("ScreenSaveActive").unwrap_or_default(), "secure": k.get_value::<String, _>("ScreenSaverIsSecure").unwrap_or_default() });
             let _ = std::fs::write(&prev_file, before.to_string());
         }
         refresh_saver_file();
         k.set_value("SCRNSAVE.EXE", &ours).map_err(|e| e.to_string())?;
         k.set_value("ScreenSaveActive", &"1").map_err(|e| e.to_string())?;
         k.set_value("ScreenSaveTimeOut", &(minutes.max(1) * 60).to_string()).map_err(|e| e.to_string())?;
+        k.set_value("ScreenSaverIsSecure", &if secure { "1" } else { "0" }).map_err(|e| e.to_string())?;
     } else if is_ours {
         let before: serde_json::Value = std::fs::read_to_string(&prev_file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let exe = before["exe"].as_str().unwrap_or("");
@@ -732,6 +736,7 @@ fn apply_screensaver(on: bool, minutes: u32) -> Result<(), String> {
             active = before["active"].as_str() == Some("1");
         }
         k.set_value("ScreenSaveActive", &if active { "1" } else { "0" }).map_err(|e| e.to_string())?;
+        let _ = k.set_value("ScreenSaverIsSecure", &if before["secure"].as_str() == Some("1") { "1" } else { "0" });
         let _ = std::fs::remove_file(&prev_file);
     } else {
         return Ok(()); // someone picked another screen saver since: leave it alone
@@ -741,6 +746,7 @@ fn apply_screensaver(on: bool, minutes: u32) -> Result<(), String> {
         SystemParametersInfoW(0x0011, active as u32, std::ptr::null_mut(), 2);
         if on {
             SystemParametersInfoW(0x000F, minutes.max(1) * 60, std::ptr::null_mut(), 2);
+            SystemParametersInfoW(0x0077, secure as u32, std::ptr::null_mut(), 2); // SPI_SETSCREENSAVESECURE
         }
     }
     Ok(())
@@ -1130,8 +1136,8 @@ fn update_settings(patch: serde_json::Value, app: AppHandle) -> Result<Settings,
             app.state::<voice::Voice>().stop();
         }
     }
-    if after.saver != before.saver || (after.saver && after.saver_minutes != before.saver_minutes) {
-        apply_screensaver(after.saver, after.saver_minutes)?;
+    if after.saver != before.saver || (after.saver && (after.saver_minutes != before.saver_minutes || after.saver_lock != before.saver_lock)) {
+        apply_screensaver(after.saver, after.saver_minutes, after.saver_lock)?;
     }
     sync_tray(&app);
     if !after.semantic || after.sem_device != before.sem_device {
@@ -1470,7 +1476,7 @@ fn restore_windows_settings(app: &AppHandle) {
     if s.saver {
         let current: String = RegKey::predef(HKEY_CURRENT_USER).open_subkey(DESKTOP_KEY).and_then(|k| k.get_value("SCRNSAVE.EXE")).unwrap_or_default();
         if current.is_empty() {
-            let _ = apply_screensaver(true, s.saver_minutes);
+            let _ = apply_screensaver(true, s.saver_minutes, s.saver_lock);
         } else if !current.eq_ignore_ascii_case(&saver_file().display().to_string()) {
             s.saver = false;
         } else {

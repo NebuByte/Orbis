@@ -1609,7 +1609,9 @@ function renderPrefs() {
   $('psaver').setAttribute('aria-pressed', String(!!S.saver)); $('psaver').textContent = 'Screen saver: ' + (S.saver ? `ON · after ${S.saver_minutes} min` : 'OFF');
   $('psvmin').hidden = !S.saver;
   $('psvlock').hidden = !S.saver;
-  $('psvlock').setAttribute('aria-pressed', String(!!S.saver_lock)); $('psvlock').textContent = 'Lock the PC when it ends: ' + (S.saver_lock ? 'ON' : 'OFF');
+  $('psvlock').setAttribute('aria-pressed', String(!!S.saver_lock)); $('psvlock').textContent = 'Ask for my password when it ends: ' + (S.saver_lock ? 'ON' : 'OFF');
+  const away = !!(S.saver && S.saver_lock && S.saver_minutes === 1);
+  $('paway').setAttribute('aria-pressed', String(away)); $('paway').textContent = 'Away lock (1 min, then sign in): ' + (away ? 'ON' : 'OFF');
   document.querySelectorAll('[data-svmin]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.svmin === S.saver_minutes)));
   renderFeeds(); renderVoicePrefs(); renderTextPref();
   $('plive').setAttribute('aria-pressed', String(!!S.live)); $('plive').textContent = 'Live activity: ' + (S.live ? 'ON' : 'OFF');
@@ -1646,6 +1648,20 @@ $('psaver').onclick = async () => {
   const on = !setting('saver', false);
   await setPrefs({ saver: on });
   if (setting('saver', false) === on) toast(on ? `Orbis is now the screen saver, after ${setting('saver_minutes', 10)} idle minutes` : 'Orbis is no longer the screen saver');
+};
+// Away lock: one switch for the Orbis screen saver after 1 idle minute + Windows' "On resume, display logon
+// screen". Off puts the wait back to what it was.
+$('paway').onclick = async () => {
+  const S = st.settings, on = S.saver && S.saver_lock && S.saver_minutes === 1;
+  if (!on) {
+    try { localStorage.setItem('orbis.awayPrev', JSON.stringify({ saver: S.saver, minutes: S.saver_minutes, lock: S.saver_lock })); } catch { /* fine */ }
+    await setPrefs({ saver: true, saver_minutes: 1, saver_lock: true });
+    toast('Away lock on: Orbis after 1 idle minute, then Windows asks for your password');
+  } else {
+    let prev = null; try { prev = JSON.parse(localStorage.getItem('orbis.awayPrev') || 'null'); } catch { /* none */ }
+    await setPrefs({ saver: prev ? prev.saver : true, saver_minutes: prev && prev.minutes !== 1 ? prev.minutes : 15, saver_lock: prev ? !!prev.lock && prev.minutes !== 1 : false });
+    toast('Away lock off');
+  }
 };
 $('psvmin').onclick = e => { const b = e.target.closest('[data-svmin]'); if (b) setPrefs({ saver_minutes: +b.dataset.svmin }); };
 $('plock').onclick = () => { $('pop').hidden = true; $('gear').setAttribute('aria-expanded', 'false'); invoke('orbis_lock'); };
