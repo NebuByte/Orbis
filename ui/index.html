@@ -52,7 +52,7 @@
 
 <nav class="dock" id="dock" aria-label="Apps you use most"></nav>
 <div class="news" id="news" hidden aria-label="News"><b>NEWS</b><div class="nwin"><div class="ntrack" id="ntrack"></div></div></div>
-<footer class="keys">↑↓ select · ↵ open &amp; clear · Space preview · = calculate · &gt; commands · type: changed: in: big: filters · 1071835 or "words" inside files · Esc clear · F11 window · Ctrl+Q exit</footer>
+<footer class="keys">Space preview · &gt; commands · <button type="button" id="keysbtn">F1 all keys</button></footer>
 
 <div class="pop" id="pop" hidden>
   <div class="pt">THEME</div>
@@ -93,6 +93,28 @@
 <div class="wiz" id="wiz" hidden role="dialog" aria-modal="true" aria-labelledby="wizT"><div class="wizbox" id="wizbox"></div></div>
 <div class="wiz" id="wsd" hidden role="dialog" aria-modal="true" aria-labelledby="wsT"><div class="wizbox" id="wsbox"></div></div>
 <div class="wiz" id="reclaim" hidden role="dialog" aria-modal="true" aria-labelledby="rcT"><div class="wizbox" id="reclaimbox"></div></div>
+<div class="wiz" id="keysd" hidden role="dialog" aria-modal="true" aria-labelledby="kyT"><div class="wizbox keysbox">
+  <h1 id="kyT">KEYS</h1>
+  <dl class="klist" id="klist">
+    <dt>type</dt><dd>find apps, files and folders, or describe a document</dd>
+    <dt>↑ ↓</dt><dd>move through the results</dd>
+    <dt>Enter</dt><dd>open or launch, then clear the search</dd>
+    <dt>Space</dt><dd>preview the result under the arrows</dd>
+    <dt>Esc</dt><dd>clear, or close what is open</dd>
+    <dt>= 1250*12</dt><dd>a calculator</dd>
+    <dt>&gt; lock</dt><dd>Windows commands and workspaces</dd>
+    <dt>type: changed: in: big:</dt><dd>filters, alone or with words</dd>
+    <dt>1071835 · "words"</dt><dd>found inside your documents too</dd>
+    <dt>F11</dt><dd>full screen or a window</dd>
+    <dt>Shift+F11</dt><dd>which screens Orbis uses</dd>
+    <dt>Ctrl+K</dt><dd>jump to the search box</dd>
+    <dt>Ctrl+Alt+Space</dt><dd>talk to Orbis (when voice is on)</dd>
+    <dt>Win+Shift+L</dt><dd>lock with Orbis</dd>
+    <dt>Ctrl+Q</dt><dd>quit (closing the window keeps Orbis in the tray)</dd>
+    <dt>right-click an app</dt><dd>pin or unpin it</dd>
+  </dl>
+  <div class="acts2"><button type="button" class="pri" data-keysx>CLOSE</button></div>
+</div></div>
 <div class="wiz" id="screens" hidden role="dialog" aria-modal="true" aria-labelledby="scrT"><div class="wizbox" id="screensbox"></div></div>
 <div class="wiz" id="scope" hidden role="dialog" aria-modal="true" aria-labelledby="scT"><div class="wizbox" id="scopebox"></div></div>
 <div class="overlay" id="overlay" hidden><div><b id="ovT">Mapping your drives</b><span id="ovS">Starting…</span></div></div>

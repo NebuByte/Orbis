@@ -799,6 +799,11 @@ setInterval(() => {
 // typing on another screen lands here
 listen('type-key', e => { const q = $('q'); q.focus(); q.value += e.payload; q.setSelectionRange(q.value.length, q.value.length); q.dispatchEvent(new Event('input')); });
 
+// F1 (or the footer): every key and shortcut, in one quiet list; the footer keeps just three
+function toggleKeys(show) { const d = $('keysd'); d.hidden = show === undefined ? !d.hidden : !show; if (d.hidden) $('q').focus(); }
+$('keysbtn').onclick = () => toggleKeys(true);
+$('keysd').addEventListener('click', e => { if (e.target === $('keysd') || e.target.closest('[data-keysx]')) toggleKeys(false); });
+
 let tt; function toast(m) { const t = $('toast'); t.textContent = m; t.hidden = false; clearTimeout(tt); tt = setTimeout(() => t.hidden = true, 2400); }
 
 // ---------------------------------------------------------------- small widgets
@@ -1046,7 +1051,7 @@ $('clr').onclick = () => { resetAll(); $('q').focus(); };
 // screen and the screen saver keep their keys.
 addEventListener('keydown', e => {
   const q = $('q'), t = document.activeElement;
-  if (saverOn || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || t === q || q.disabled || !$('wiz').hidden || !$('scope').hidden || !$('reclaim').hidden || !$('wsd').hidden || !$('screens').hidden) return;
+  if (saverOn || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || t === q || q.disabled || !$('wiz').hidden || !$('scope').hidden || !$('reclaim').hidden || !$('wsd').hidden || !$('screens').hidden || !$('keysd').hidden) return;
   if (t && (t.isContentEditable || /^(TEXTAREA|SELECT)$/.test(t.tagName) || (t.tagName === 'INPUT' && !/^(checkbox|radio|button|submit)$/.test(t.type)))) return;
   if (e.key.length === 1 || e.key === 'Backspace') {
     e.preventDefault();
@@ -1060,12 +1065,14 @@ addEventListener('keydown', e => {
   }
 });
 addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !$('keysd').hidden) { toggleKeys(false); return; }
   if (e.key === 'Escape' && !$('screens').hidden) { closeScreens(); return; }
   if (e.key === 'Escape' && (voice.state === 'listening' || voice.state === 'thinking')) { voiceIdle(); return; }
   if (e.key === 'Escape' && qlOn) { closeQuick(); return; }
   if (e.key === 'Escape' && ttMode && !sel) { leaveTravel(); return; }
   if (e.key === 'Escape') { if (!$('pop').hidden) $('pop').hidden = true; else if (sel && hasQuery()) unselect(); else if (hasQuery() || sel) resetAll(); }
   if (e.key === 'F11') { e.preventDefault(); if (e.shiftKey) openScreens(true); else toggleKiosk(); }
+  if (e.key === 'F1') { e.preventDefault(); toggleKeys(); }
   if (e.ctrlKey && e.key.toLowerCase() === 'k') { e.preventDefault(); $('q').focus(); $('q').select(); }
   if (e.ctrlKey && e.key.toLowerCase() === 'q') { e.preventDefault(); invoke('quit_app'); }
 });

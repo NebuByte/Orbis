@@ -144,6 +144,12 @@ body.windowed .wc{display:flex}
 .tgl{width:100%;height:28px;border:0;border-radius:6px;box-shadow:inset 0 0 0 1px var(--line);background:transparent;color:var(--ink);font:600 10px var(--f-hd);letter-spacing:.1em;cursor:pointer}
 .tgl[aria-pressed=true]{background:var(--acc);color:var(--bg);box-shadow:none}
 .keys{position:fixed;left:24px;bottom:16px;font:400 10px var(--f-mono);color:var(--dim);letter-spacing:.03em;z-index:3;opacity:.75}
+.keys button{border:0;padding:0;background:transparent;color:inherit;font:inherit;letter-spacing:inherit;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
+.keys button:hover{color:var(--acc)}
+.keysbox{width:min(560px,calc(100% - 40px))}
+.klist{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 18px;margin:14px 0 6px;font-size:12.5px}
+.klist dt{font:600 11px var(--f-mono);color:var(--acc);white-space:nowrap}
+.klist dd{margin:0;color:var(--ink)}
 
 /* themes + index popover */
 .pop{position:fixed;right:24px;top:56px;width:272px;max-height:calc(100% - 70px);overflow:auto;padding:12px;z-index:8;border-radius:10px;
