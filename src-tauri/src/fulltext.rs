@@ -19,8 +19,8 @@ use tauri::{AppHandle, Manager};
 const SCRIPT: &str = include_str!("../../semantic/orbis_text.py");
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const IDLE_PRIORITY_CLASS: u32 = 0x0000_0040;
-/// the kinds of documents read
-pub const DOC_EXT: &[&str] = &["pdf", "docx", "doc", "xlsx", "xlsm", "xls", "pptx", "ppt", "txt", "md", "csv", "rtf", "htm", "html", "msg"];
+/// the kinds of documents read (not web pages: saved pages and offline help are most of the .html on a PC)
+pub const DOC_EXT: &[&str] = &["pdf", "docx", "doc", "xlsx", "xlsm", "xls", "pptx", "ppt", "txt", "md", "csv", "rtf", "msg"];
 const REFRESH_SECS: i64 = 20 * 3600;
 
 fn data() -> PathBuf {
