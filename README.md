@@ -85,6 +85,10 @@ what changed, where, and when. Any key, click or mouse movement brings you back.
 
 ![The screen saver: clock, system health and the day so far](docs/screenshots/screen-saver.jpg)
 
+**Lock with Orbis.** Win+Shift+L (or `> lock`, or "Orbis, lock") puts this view on every screen with a
+quiet LOCKED line; the first key, click, mouse move or switch away brings up Windows' own lock screen, which
+asks for your password. The idle screen saver can lock the same way when it ends (a switch in the settings).
+
 ### And more
 
 - **Launcher.** All Start-menu apps, with your five most-used and pinned apps on the left; icons are

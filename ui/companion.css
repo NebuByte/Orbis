@@ -104,3 +104,5 @@ body.companion.saver .cbar,body.companion.saver .cgrid{display:none}
 .sdate{font:600 min(1.6vw,15px) var(--f-hd);letter-spacing:.34em;color:var(--acc)}
 .shealth{display:flex;gap:34px;margin-top:22px;font:12px var(--f-mono);color:var(--dim)}
 .shealth b{display:block;font:600 22px var(--f-hd);color:var(--lit);text-align:center}
+.slock{display:none;font:600 11px var(--f-hd);letter-spacing:.32em;color:var(--acc);opacity:.75}
+body.olock .slock{display:block}

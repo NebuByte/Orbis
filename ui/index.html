@@ -85,7 +85,9 @@
   <button type="button" class="tgl" id="ptray" aria-pressed="false" style="margin-top:6px">Start quietly in the tray</button>
   <button type="button" class="tgl" id="psaver" aria-pressed="false" style="margin-top:6px">Screen saver</button>
   <div class="seg" id="psvmin" style="margin-top:6px" hidden><button type="button" data-svmin="5">5 MIN</button><button type="button" data-svmin="10">10 MIN</button><button type="button" data-svmin="15">15 MIN</button><button type="button" data-svmin="30">30 MIN</button></div>
+  <button type="button" class="tgl" id="psvlock" aria-pressed="false" style="margin-top:6px" hidden>Lock the PC when it ends</button>
   <button type="button" class="tgl" id="psvprev" style="margin-top:6px">Preview the screen saver</button>
+  <button type="button" class="tgl" id="plock" style="margin-top:6px" title="Win+Shift+L from anywhere · any key then shows the Windows sign-in">Lock with Orbis · Win+Shift+L</button>
   <button type="button" class="tgl" id="psetup" style="margin-top:6px">Run the setup again</button>
 </div>
 <div class="wiz" id="wiz" hidden role="dialog" aria-modal="true" aria-labelledby="wizT"><div class="wizbox" id="wizbox"></div></div>
@@ -95,7 +97,7 @@
 <div class="wiz" id="scope" hidden role="dialog" aria-modal="true" aria-labelledby="scT"><div class="wizbox" id="scopebox"></div></div>
 <div class="overlay" id="overlay" hidden><div><b id="ovT">Mapping your drives</b><span id="ovS">Starting…</span></div></div>
 <section class="saver" id="saver" hidden aria-hidden="true">
-  <div class="sv-clock"><b id="svT">--:--</b><span id="svD"></span></div>
+  <div class="sv-clock"><b id="svT">--:--</b><span id="svD"></span><em class="sv-lock">LOCKED · PRESS ANY KEY TO SIGN IN</em></div>
   <div class="sv-side"><div class="sv-ph" id="svPh"></div><div class="sv-body" id="svBody"></div></div>
   <div class="sv-brand"><svg width="16" height="16" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="3" fill="currentColor"/><circle cx="11" cy="11" r="8" fill="none" stroke="var(--acc)" stroke-width="1" stroke-dasharray="3 2"/></svg>ORBIS</div>
 </section>

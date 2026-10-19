@@ -430,3 +430,6 @@ body.others .data,body.others .dock{display:none}
 .row .s.ex{font:11px/1.4 var(--f-mono);opacity:.85}
 .row .s.ex mark{background:color-mix(in srgb,var(--acc) 30%,transparent);color:var(--lit);border-radius:3px;padding:0 2px}
 .sec .secm{font:600 9px var(--f-mono);letter-spacing:.06em;color:var(--dim)}
+/* Lock with Orbis: a quiet line under the clock (the screen saver view otherwise) */
+.sv-lock{display:none;font:600 11px var(--f-hd);font-style:normal;letter-spacing:.32em;color:var(--acc);opacity:.75;margin-top:6px}
+body.olock .sv-lock{display:block}

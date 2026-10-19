@@ -268,6 +268,7 @@ listen('orbis-focus', e => showFocus(e.payload || null));
 $('coff').onclick = () => invoke('companion_off').catch(() => {});
 listen('orbis-theme', e => applyTheme(e.payload));
 listen('saver', e => setSaver(!!e.payload));
+listen('orbis-lock', e => document.body.classList.toggle('olock', !!e.payload));
 listen('prefs-changed', () => loadStatus());
 let actDeb = null;
 listen('fs-activity', () => { clearTimeout(actDeb); actDeb = setTimeout(refreshToday, 4000); });

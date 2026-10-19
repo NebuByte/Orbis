@@ -350,7 +350,7 @@ const COMMANDS = [
   ['settings', 'Settings'], ['wifi', 'Wi-Fi'], ['bluetooth', 'Bluetooth'], ['display', 'Display'], ['sound', 'Sound'],
   ['updates', 'Windows Update'], ['apps', 'Installed apps'], ['storage', 'Storage'], ['power', 'Power & sleep'],
   ['taskmgr', 'Task Manager'], ['control', 'Control Panel'], ['terminal', 'Terminal'], ['recycle', 'Recycle Bin'],
-  ['downloads', 'Downloads'], ['documents', 'Documents'], ['reindex', 'Re-scan drives'], ['reclaim', 'Reclaim space'], ['lock', 'Lock the PC'],
+  ['downloads', 'Downloads'], ['documents', 'Documents'], ['reindex', 'Re-scan drives'], ['reclaim', 'Reclaim space'], ['lock', 'Lock with Orbis'],
   ['sleep', 'Sleep', 1], ['restart', 'Restart', 1], ['shutdown', 'Shut down', 1], ['signout', 'Sign out', 1],
   ...Object.keys(THEMES).map(k => ['theme ' + k, 'Theme: ' + THEMES[k].label]),
 ].map(([key, label, confirm]) => ({ key, label, confirm: !!confirm }));
@@ -1601,6 +1601,8 @@ function renderPrefs() {
   $('pcap').innerHTML = esc(why.join(' ')) + (S.perf_cap ? '<button type="button" id="pretry">TRY AGAIN</button>' : '');
   $('psaver').setAttribute('aria-pressed', String(!!S.saver)); $('psaver').textContent = 'Screen saver: ' + (S.saver ? `ON · after ${S.saver_minutes} min` : 'OFF');
   $('psvmin').hidden = !S.saver;
+  $('psvlock').hidden = !S.saver;
+  $('psvlock').setAttribute('aria-pressed', String(!!S.saver_lock)); $('psvlock').textContent = 'Lock the PC when it ends: ' + (S.saver_lock ? 'ON' : 'OFF');
   document.querySelectorAll('[data-svmin]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.svmin === S.saver_minutes)));
   renderFeeds(); renderVoicePrefs(); renderTextPref();
   $('plive').setAttribute('aria-pressed', String(!!S.live)); $('plive').textContent = 'Live activity: ' + (S.live ? 'ON' : 'OFF');
@@ -1639,6 +1641,8 @@ $('psaver').onclick = async () => {
   if (setting('saver', false) === on) toast(on ? `Orbis is now the screen saver, after ${setting('saver_minutes', 10)} idle minutes` : 'Orbis is no longer the screen saver');
 };
 $('psvmin').onclick = e => { const b = e.target.closest('[data-svmin]'); if (b) setPrefs({ saver_minutes: +b.dataset.svmin }); };
+$('plock').onclick = () => { $('pop').hidden = true; $('gear').setAttribute('aria-expanded', 'false'); invoke('orbis_lock'); };
+$('psvlock').onclick = () => setPrefs({ saver_lock: !setting('saver_lock', false) });
 $('psvprev').onclick = () => { $('pop').hidden = true; $('gear').setAttribute('aria-expanded', 'false'); invoke('start_saver'); };
 const deviceName = d => ({ NPU: 'the NPU', GPU: 'the Intel GPU', CPU: 'the CPU' }[d] || 'the best device here');
 
@@ -2349,7 +2353,12 @@ function setSaver(on) {
   if (drift.on) fitGlobe();
   if (on && voice.state !== 'off') voiceIdle(); else syncWake();
 }
-function endSaver() { if (!saverOn || performance.now() - saverT0 < 1500) return; invoke('exit_saver'); setSaver(false); }
+function endSaver() { if (!saverOn || performance.now() - saverT0 < (lockMode ? 700 : 1500)) return; invoke('exit_saver'); setSaver(false); }
+// Lock with Orbis: the same view, and any touch (or switching away) hands over to Windows' lock screen
+let lockMode = false;
+listen('orbis-lock', e => { lockMode = !!e.payload; document.body.classList.toggle('olock', lockMode); });
+addEventListener('blur', () => { if (saverOn && lockMode && performance.now() - saverT0 > 700) endSaver(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && saverOn && lockMode) endSaver(); });
 listen('saver', e => setSaver(!!e.payload));
 addEventListener('keydown', e => { if (saverOn) { e.preventDefault(); e.stopPropagation(); endSaver(); } }, true);
 addEventListener('pointerdown', e => { if (saverOn) { e.preventDefault(); e.stopPropagation(); endSaver(); } }, true);

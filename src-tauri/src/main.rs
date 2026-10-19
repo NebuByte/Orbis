@@ -93,6 +93,9 @@ struct Settings {
     saver: bool,
     #[serde(default = "ten")]
     saver_minutes: u32,
+    /// the idle screen saver locks the PC (Windows' lock screen) when it ends
+    #[serde(default)]
+    saver_lock: bool,
     /// set by the UI when this PC could not keep the motion smooth: 1 = no 60 fps, 2 = also lite effects
     #[serde(default)]
     perf_cap: u8,
@@ -470,6 +473,34 @@ struct Saver {
     was_min: AtomicBool,
     /// Orbis was hidden in the tray before the screen saver: hide it again afterwards
     was_hidden: AtomicBool,
+    /// lock the PC (Windows' own lock) the moment the screen saver ends: Lock with Orbis, or the
+    /// idle screen saver with "lock when it ends" on
+    lock: AtomicBool,
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn LockWorkStation() -> i32;
+}
+/// Lock with Orbis: Orbis's screen-saver view on every screen, and the first key, click, mouse move
+/// or switch away hands over to Windows' lock screen (which asks for the password).
+fn lock_with_orbis(app: &AppHandle) {
+    let sv = app.state::<Saver>();
+    sv.lock.store(true, Ordering::SeqCst);
+    if sv.active.load(Ordering::SeqCst) {
+        let _ = app.emit("orbis-lock", true); // already showing: just arm it
+    } else {
+        enter_saver(app);
+    }
+}
+/// the screen saver as Windows starts it after idle time: locks when it ends if the setting says so
+fn enter_idle_saver(app: &AppHandle) {
+    app.state::<Saver>().lock.store(settings_of(app).saver_lock, Ordering::SeqCst);
+    enter_saver(app);
+}
+#[tauri::command]
+fn orbis_lock(app: AppHandle) {
+    lock_with_orbis(&app);
 }
 
 mod handoff {
@@ -590,6 +621,7 @@ fn enter_saver(app: &AppHandle) {
         let _ = w.set_focus();
     }
     let _ = app.emit("saver", true);
+    let _ = app.emit("orbis-lock", sv.lock.load(Ordering::SeqCst));
     nudge_companion(app);
     // catch up on indexing while nobody is using the PC
     let app = app.clone();
@@ -627,6 +659,11 @@ fn exit_saver(app: AppHandle) {
     if !sv.active.swap(false, Ordering::SeqCst) {
         return;
     }
+    // locking comes first, so Windows' lock screen is up before anything else shows
+    if sv.lock.swap(false, Ordering::SeqCst) {
+        unsafe { LockWorkStation() };
+    }
+    let _ = app.emit("orbis-lock", false);
     handoff::saver_running(false);
     if sv.only.load(Ordering::SeqCst) {
         app.state::<sem::Sem>().stop();
@@ -1366,7 +1403,10 @@ fn run_command(name: String, app: AppHandle) -> Result<(), String> {
         "taskmgr" => run("taskmgr.exe", &[]),
         "control" => run("control.exe", &[]),
         "terminal" => Command::new("wt.exe").spawn().map(|_| ()).or_else(|_| run("cmd.exe", &["/c", "start", "powershell"])),
-        "lock" => run("rundll32.exe", &["user32.dll,LockWorkStation"]),
+        "lock" => {
+            lock_with_orbis(&app);
+            Ok(())
+        }
         // real sleep (SetSuspendState through rundll32 hibernates when hibernation is on)
         "sleep" => run("powershell.exe", &["-NoProfile", "-Command", "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)"]),
         "restart" => run("shutdown.exe", &["/r", "/t", "0"]),
@@ -1503,9 +1543,14 @@ fn main() {
         // push-to-talk from anywhere in Windows (registered only while voice is on)
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _sc, ev| {
-                    if ev.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                        voice::on_hotkey(app);
+                .with_handler(|app, sc, ev| {
+                    use tauri_plugin_global_shortcut::{Code, Modifiers, ShortcutState};
+                    if ev.state() == ShortcutState::Pressed {
+                        if sc.matches(Modifiers::SUPER | Modifiers::SHIFT, Code::KeyL) {
+                            lock_with_orbis(app); // Win+Shift+L
+                        } else {
+                            voice::on_hotkey(app);
+                        }
                     }
                 })
                 .build(),
@@ -1513,7 +1558,7 @@ fn main() {
         // a second start (the screen saver, a shortcut) hands over to the Orbis already running
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if launch_kind(&argv) == Launch::Saver {
-                enter_saver(app);
+                enter_idle_saver(app);
             } else if launch_kind(&argv) == Launch::Normal {
                 app.state::<Saver>().only.store(false, Ordering::SeqCst); // opened on purpose: stay open afterwards
                 if let Some(w) = main_window(app) {
@@ -1523,7 +1568,7 @@ fn main() {
                 }
             }
         }))
-        .manage(Saver { active: AtomicBool::new(false), only: AtomicBool::new(kind == Launch::Saver), was_min: AtomicBool::new(false), was_hidden: AtomicBool::new(false) })
+        .manage(Saver { active: AtomicBool::new(false), only: AtomicBool::new(kind == Launch::Saver), was_min: AtomicBool::new(false), was_hidden: AtomicBool::new(false), lock: AtomicBool::new(false) })
         .manage(Shared {
             idx: RwLock::new(None),
             building: AtomicBool::new(false),
@@ -1559,15 +1604,21 @@ fn main() {
                 }
             }
             voice::apply_hotkey(&h, settings.voice != "off");
+            {
+                use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
+                if let Err(e) = h.global_shortcut().register(Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyL)) {
+                    eprintln!("Lock with Orbis key: {e}");
+                }
+            }
             if let Err(e) = build_tray(&h) {
                 eprintln!("no tray icon: {e}");
             }
             {
                 let h2 = h.clone();
-                handoff::serve(move || enter_saver(&h2));
+                handoff::serve(move || enter_idle_saver(&h2));
             }
             if kind == Launch::Saver {
-                enter_saver(&h);
+                enter_idle_saver(&h);
             } else {
                 restore_windows_settings(&h);
             }
@@ -1599,7 +1650,7 @@ fn main() {
             news::news, news::check_feed, news::open_link, preview::preview_text, preview::preview_office, folder_items, activity, reclaim_report, recycle_items, drag_out, answer,
             workspaces::workspaces, workspaces::save_workspace, workspaces::delete_workspace, workspaces::open_workspace, scope_options, check_folder, status, base_graph, search, describe, describe_warm, reindex_docs, details, open_item, reveal_item,
             vscode_item, rebuild, apps_search, apps_top, app_icons, pin_app, run_command, set_autostart, launch_app, sys_stats, set_kiosk, set_theme, quit_app, system_profile, install_engine, update_settings, exit_saver, start_saver,
-            voice::voice_status, voice::voice_hear, voice::voice_warm, voice::voice_install, companion::companion_type, companion::screens, companion::set_screens, companion::companion_off, fulltext::text_status, fulltext::exact_search,
+            voice::voice_status, voice::voice_hear, voice::voice_warm, voice::voice_install, companion::companion_type, companion::screens, companion::set_screens, companion::companion_off, fulltext::text_status, fulltext::exact_search, orbis_lock,
             win_minimize, win_toggle_maximize, win_hide
         ])
         .build(tauri::generate_context!())
