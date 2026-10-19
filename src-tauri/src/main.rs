@@ -585,7 +585,6 @@ fn enter_saver(app: &AppHandle) {
     if sv.active.swap(true, Ordering::SeqCst) {
         return;
     }
-    windows_saver_timer(false);
     if let Some(w) = main_window(app) {
         sv.was_min.store(w.is_minimized().unwrap_or(false), Ordering::SeqCst);
         sv.was_hidden.store(!w.is_visible().unwrap_or(true), Ordering::SeqCst);
@@ -598,8 +597,7 @@ fn enter_saver(app: &AppHandle) {
     let _ = app.emit("saver", true);
     let _ = app.emit("orbis-lock", sv.lock.load(Ordering::SeqCst));
     nudge_companion(app);
-    // Windows is still switching back from its screen-saver desktop, and turns down settings changes until it
-    // has: pause its timer and take the keys again once it is back
+    // Windows may still be switching back from its screen-saver desktop: take the keys again once it is back
     {
         let app = app.clone();
         std::thread::spawn(move || {
@@ -608,7 +606,6 @@ fn enter_saver(app: &AppHandle) {
                 if !app.state::<Saver>().active.load(Ordering::SeqCst) {
                     return;
                 }
-                windows_saver_timer(false);
                 if let Some(w) = main_window(&app) {
                     let _ = w.set_focus();
                 }
@@ -638,17 +635,6 @@ fn enter_saver(app: &AppHandle) {
     });
 }
 
-/// Windows' own screen-saver timer, for this session only (nothing is saved): paused while Orbis shows its
-/// screen saver, or Windows would start Orbis.scr again every few idle minutes and flip to its empty desktop.
-/// Back on, it follows the setting again.
-fn windows_saver_timer(on: bool) {
-    let active = on && {
-        use winreg::{enums::HKEY_CURRENT_USER, RegKey};
-        RegKey::predef(HKEY_CURRENT_USER).open_subkey(DESKTOP_KEY).and_then(|k| k.get_value::<String, _>("ScreenSaveActive")).is_ok_and(|v| v == "1")
-    };
-    unsafe { SystemParametersInfoW(0x0011, active as u32, std::ptr::null_mut(), 0) };
-}
-
 /// The screen saver, now (the Preview button).
 #[tauri::command]
 fn start_saver(app: AppHandle) {
@@ -667,7 +653,6 @@ fn exit_saver(app: AppHandle) {
         unsafe { LockWorkStation() };
     }
     let _ = app.emit("orbis-lock", false);
-    windows_saver_timer(true);
     if sv.only.load(Ordering::SeqCst) {
         app.state::<sem::Sem>().stop();
         app.exit(0);
@@ -1532,9 +1517,6 @@ fn set_theme(theme: String, st: State<RwLock<Settings>>) {
 /// EXIT: close Orbis completely (the descriptive search sidecar goes with it).
 #[tauri::command]
 fn quit_app(app: AppHandle) {
-    if app.state::<Saver>().active.load(Ordering::SeqCst) {
-        windows_saver_timer(true);
-    }
     app.state::<sem::Sem>().stop();
     app.exit(0);
 }
