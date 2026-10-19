@@ -36,14 +36,23 @@ body.companion{overflow:hidden;display:grid;grid-template-rows:auto 1fr;padding:
 .fbody{flex:1;min-height:0;overflow:auto;display:flex;border-radius:10px}
 .fbody>*{flex:1;min-width:0}
 .fbody .qli{border-radius:10px}
-.recent{display:grid;gap:2px;align-content:start}
-.recent div{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:6px 8px;border-radius:6px}
-.recent div:hover{background:color-mix(in srgb,var(--acc) 7%,transparent)}
-.recent .k{font:600 8.5px var(--f-mono);color:var(--acc);text-align:right}
-.recent span{display:grid;min-width:0}
-.recent span b{font:500 12.5px var(--f-ui);color:var(--lit);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.recent span small{font:10px var(--f-mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.recent em{font:normal 10px var(--f-mono);color:var(--dim)}
+/* apps: big themed tiles */
+.agrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:12px;align-content:start;padding:4px 2px 8px}
+.agrid h3{grid-column:1/-1;margin:6px 2px 0;font:700 9.5px var(--f-hd);letter-spacing:.24em;color:var(--dim)}
+.atile{position:relative;display:grid;justify-items:center;align-content:center;gap:10px;min-width:0;padding:18px 8px 14px;border:0;border-radius:12px;cursor:pointer;
+  background:color-mix(in srgb,var(--acc) 4%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--line) 85%,transparent);color:var(--ink);transition:box-shadow .15s,background .15s}
+.atile:hover,.atile:focus-visible{background:color-mix(in srgb,var(--acc) 9%,transparent);box-shadow:inset 0 0 0 1px var(--acc);outline:0}
+.atile img,.atile .badge{width:52px;height:52px;border-radius:12px;filter:drop-shadow(0 0 6px color-mix(in srgb,var(--acc) 22%,transparent))}
+.atile .badge{display:grid;place-items:center;font:700 16px var(--f-hd);color:var(--bg);background:var(--acc)}
+.atile span{max-width:100%;font:500 12px var(--f-ui);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.atile .apin{position:absolute;top:9px;right:9px;width:6px;height:6px;border-radius:50%;background:var(--acc);box-shadow:0 0 6px var(--acc)}
+.atile.add{color:var(--acc);background:transparent;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 40%,transparent)}
+.atile.add b{display:grid;place-items:center;width:52px;height:52px;border-radius:12px;font:300 34px/1 var(--f-ui);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 40%,transparent)}
+.atile.add span{font:600 10px var(--f-hd);letter-spacing:.16em}
+.aadd{display:grid;gap:14px;align-content:start}
+.aq{display:flex;gap:8px}
+.aq input{flex:1;min-width:0;height:38px;border:0;border-radius:8px;padding:0 12px;background:transparent;color:var(--lit);box-shadow:inset 0 0 0 1px var(--acc);font:14px var(--f-ui);outline:0;user-select:text}
+.aq button{height:38px;padding:0 14px;border:0;border-radius:8px;background:transparent;color:var(--acc);box-shadow:inset 0 0 0 1px var(--line);font:600 10px var(--f-hd);letter-spacing:.14em;cursor:pointer}
 .cempty{margin:auto;text-align:center;color:var(--dim);font:13px var(--f-ui)}
 
 /* today */

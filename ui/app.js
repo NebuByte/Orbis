@@ -984,6 +984,9 @@ $('screens').addEventListener('click', e => {
   if (e.target.closest('[data-scrdone]') || e.target === $('screens')) closeScreens();
 });
 listen('screens-ask', () => { if ($('screens').hidden) openScreens(false); });
+// while other screens show Orbis, they have the stats and the apps: this screen keeps the globe and search
+listen('others', e => document.body.classList.toggle('others', !!e.payload));
+listen('apps-changed', () => loadDock());
 $('win').onclick = toggleKiosk;
 $('exit').onclick = () => invoke('quit_app');
 $('gear').onclick = e => { e.stopPropagation(); const p = $('pop'); p.hidden = !p.hidden; $('gear').setAttribute('aria-expanded', String(!p.hidden)); if (!p.hidden) refreshStatus(); };

@@ -1,6 +1,6 @@
 // Orbis on a second screen (the "companion"): while the main screen shows the globe, this one shows
-// the PC's health, today's activity, a large preview of whatever the main screen points at (the
-// result under the arrows, or the one you picked), and the news. During the screen saver it shows a
+// the PC's health, today's activity, your apps (or, while the main screen points at a result, a large
+// preview of it), and the news. During the screen saver it shows a
 // big clock and the health, so no screen is left showing the desktop. It reads the same data as the
 // main view; nothing here changes anything.
 const { invoke, convertFileSrc } = window.__TAURI__.core;
@@ -18,22 +18,24 @@ const hm = d => `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2,
 // what this screen shows: all (the only other screen), focus (preview + today), status (health + news),
 // clock (a big clock and the health). The window keeps its role until screens come or go.
 let role = new URLSearchParams(location.search).get('role') || 'all';
-let settings = {}, saverOn = false, saverT0 = 0, saverPt = null, cpuHist = [], focus = null, focusSeq = 0, recent = [];
+let counts = null, settings = {}, saverOn = false, saverT0 = 0, saverPt = null, cpuHist = [], focus = null, focusSeq = 0, recent = [];
 
 function applyTheme(key) {
   const t = THEMES[key] || THEMES.ice, st = document.documentElement.style;
   for (const v of ['bg', 'bg2', 'grid', 'acc', 'lit', 'ink', 'dim', 'panel', 'line', 'heat']) st.setProperty('--' + v, t[v]);
   document.documentElement.classList.toggle('light', !!t.light);
-  sky = t; paintSky();
+  sky = t; themeKey = THEMES[key] ? key : 'ice'; paintSky();
+  if (appList.length) ensureIcons(appList).then(() => { if (!focus) renderApps(); });
 }
 // each screen its own stars: the seed comes from where the screen is
-let sky = THEMES.ice;
+let sky = THEMES.ice, themeKey = 'ice';
 const paintSky = () => drawSky($('bg'), sky, innerWidth, innerHeight, 20261017 + Math.abs(screenX * 7 + screenY * 13) + 1);
 addEventListener('resize', paintSky);
 async function loadStatus() {
   try {
     const st = await invoke('status');
     settings = st.settings; applyTheme(st.settings.theme);
+    counts = { items: st.items, apps: st.apps, docs: st.sem && st.settings.semantic ? st.sem.files : 0 };
     setSaver(!!st.saver_active);
   } catch { /* the main view is still starting */ }
   renderNewsCard();
@@ -82,7 +84,7 @@ async function tickStats() {
   const pts = cpuHist.length > 1 ? cpuHist.map((v, i) => `${(i / (cpuHist.length - 1) * 100).toFixed(1)},${(40 - Math.min(v, scale) / scale * 38).toFixed(1)}`).join(' ') : '';
   const sp = document.querySelector('.health .sv-spark svg');
   if (pts) { sp.querySelector('polyline').setAttribute('points', pts); sp.querySelector('polygon').setAttribute('points', `0,40 ${pts} 100,40`); }
-  $('facts').textContent = `UP ${upFor(s.uptime).toUpperCase()}`;
+  $('facts').textContent = (counts ? `${num(counts.items)} ITEMS · ${counts.docs ? num(counts.docs) + ' DOCUMENTS · ' : ''}${num(counts.apps)} APPS · ` : '') + `UP ${upFor(s.uptime).toUpperCase()}`;
 }
 
 // ---------------------------------------------------------------- today
@@ -99,17 +101,94 @@ async function refreshToday() {
     for (const h of r.files) { const f = h.chain[h.chain.length - 2]; if (f) byFolder.set(f.name, (byFolder.get(f.name) || 0) + 1); }
     $('tsum').innerHTML = r.total ? `<b>${num(r.total)}</b> file${r.total === 1 ? '' : 's'} changed in <b>${num(r.folders.length)}</b> place${r.folders.length === 1 ? '' : 's'} so far today.` : 'A quiet day so far: no files changed.';
     $('tfold').innerHTML = [...byFolder].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([n, c]) => `<li><span dir="auto">${esc(n)}</span><em>${num(c)}</em></li>`).join('');
-    recent = r.files.slice(0, 40);
-    if (!focus) renderRecent();
   } catch { /* the index is still loading */ }
   todayBusy = false;
 }
-const pathOf = chain => { const c = chain.filter(x => x.kind !== K.ROOT); return c.length ? c[0].name + '\\' + c.slice(1).map(x => x.name).join('\\') : ''; };
-function renderRecent() {
-  $('fH').textContent = 'RECENT CHANGES'; $('fmeta').textContent = 'The newest files today. Point at a result on the main screen to see it here.';
-  $('fbody').innerHTML = recent.length ? `<div class="recent">${recent.map(h => { const p = pathOf(h.chain); return `<div title="${esc(p)}"><span class="k">${esc(extOf(h.chain[h.chain.length - 1].name, h.kind))}</span><span><b dir="auto">${esc(h.chain[h.chain.length - 1].name)}</b><small dir="auto">${esc(p.slice(0, p.lastIndexOf('\\')))}</small></span><em>${new Date(h.mtime * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</em></div>`; }).join('')}</div>`
-    : '<div class="cempty">Nothing has changed yet today.</div>';
+// ---------------------------------------------------------------- apps
+// Pinned apps first, then the most used, with their icons in the theme's colours (as on the main
+// screen). + ADD APP pins any installed app; right-click a pinned one to take it off.
+let appList = [], adding = null;
+const iconRaw = new Map(), iconThemed = new Map();
+const rgbArr = hex => { const v = parseInt(hex.slice(1), 16); return [v >> 16, v >> 8 & 255, v & 255]; };
+const mixArr = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+function themeIcon(id) {
+  const key = themeKey + '|' + id, src = iconRaw.get(id), theme = sky;
+  if (iconThemed.has(key) || !src) return Promise.resolve();
+  return new Promise(res => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas'); c.width = c.height = 96;
+      const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0, 96, 96);
+      const d = x.getImageData(0, 0, 96, 96), p = d.data, acc = rgbArr(theme.acc);
+      const dark = theme.light ? rgbArr(theme.lit) : mixArr(rgbArr(theme.bg), acc, .45), bright = theme.light ? mixArr(rgbArr(theme.bg), acc, .35) : rgbArr(theme.lit);
+      for (let i = 0; i < p.length; i += 4) {
+        if (!p[i + 3]) continue;
+        const L = (p[i] * .299 + p[i + 1] * .587 + p[i + 2] * .114) / 255, [a, b, k] = L < .5 ? [dark, acc, L * 2] : [acc, bright, (L - .5) * 2];
+        p[i] = a[0] + (b[0] - a[0]) * k; p[i + 1] = a[1] + (b[1] - a[1]) * k; p[i + 2] = a[2] + (b[2] - a[2]) * k;
+      }
+      x.putImageData(d, 0, 0); iconThemed.set(key, c.toDataURL()); res();
+    };
+    img.onerror = () => res(); img.src = src;
+  });
 }
+async function ensureIcons(list) {
+  const want = [...new Set(list.map(a => a.id))].filter(id => !iconRaw.has(id));
+  if (want.length) { try { const got = await invoke('app_icons', { ids: want }); want.forEach(id => iconRaw.set(id, got[id] || '')); } catch { return; } }
+  await Promise.all(list.map(a => themeIcon(a.id)));
+}
+const initials = name => (name.replace(/[^\p{L}\p{N} ]/gu, ' ').trim().split(/\s+/).slice(0, 2).map(w => [...w][0]).join('') || '?').toUpperCase();
+const appIcon = a => { const u = iconThemed.get(themeKey + '|' + a.id); return u ? `<img src="${u}" alt="">` : `<span class="badge">${esc(initials(a.name))}</span>`; };
+async function loadApps() {
+  try { appList = await invoke('apps_top', { n: 16 }); } catch { return; }
+  if (!focus && !adding) renderApps();
+  await ensureIcons(appList);
+  if (!focus && !adding) renderApps();
+}
+function renderApps() {
+  $('fH').textContent = 'APPS';
+  $('fmeta').textContent = 'Click to open · right-click a pinned app to take it off';
+  const tile = a => `<button type="button" class="atile" data-app="${appList.indexOf(a)}" title="${esc(a.name)}${a.pinned ? ' · pinned' : ''}">${appIcon(a)}<span dir="auto">${esc(a.name)}</span>${a.pinned ? '<i class="apin"></i>' : ''}</button>`;
+  const pins = appList.filter(a => a.pinned), most = appList.filter(a => !a.pinned);
+  $('fbody').innerHTML = `<div class="agrid">${pins.length ? '<h3>PINNED</h3>' + pins.map(tile).join('') : ''}${most.length ? `<h3>${pins.length ? 'MOST USED' : 'YOUR APPS'}</h3>` + most.map(tile).join('') : ''}
+    <button type="button" class="atile add" data-add><b>+</b><span>ADD APP</span></button></div>`;
+}
+async function renderAdd(q) {
+  adding = { q };
+  $('fH').textContent = 'ADD AN APP'; $('fmeta').textContent = 'Type its name, then click it';
+  if (!$('addq')) $('fbody').innerHTML = `<div class="aadd"><div class="aq"><input id="addq" placeholder="App name" spellcheck="false" autocomplete="off"><button type="button" data-addx>CANCEL</button></div><div class="agrid" id="addres"></div></div>`;
+  const inp = $('addq'); if (document.activeElement !== inp) { inp.value = q; inp.focus(); }
+  let found = []; if (q.trim()) { try { found = await invoke('apps_search', { q }); } catch { /* none */ } }
+  if (!adding || adding.q !== q) return;
+  adding.found = found; await ensureIcons(found);
+  if (!adding || adding.q !== q) return;
+  $('addres').innerHTML = found.length ? found.map((a, i) => `<button type="button" class="atile" data-pick="${i}">${appIcon(a)}<span dir="auto">${esc(a.name)}</span>${a.pinned ? '<i class="apin"></i>' : ''}</button>`).join('')
+    : `<p class="cempty">${q.trim() ? 'No app by that name.' : ''}</p>`;
+}
+const appsChanged = () => { window.__TAURI__.event.emit('apps-changed').catch(() => {}); };
+$('fbody').addEventListener('click', async e => {
+  if (focus) return;
+  const t = e.target.closest('[data-app],[data-add],[data-pick],[data-addx]'); if (!t) return;
+  if (t.dataset.add !== undefined) { renderAdd(''); return; }
+  if (t.dataset.addx !== undefined) { adding = null; renderApps(); return; }
+  if (t.dataset.pick !== undefined) {
+    const a = adding.found[+t.dataset.pick];
+    try { await invoke('pin_app', { id: a.id, on: true }); } catch { /* keep going */ }
+    adding = null; appsChanged(); await loadApps(); return;
+  }
+  const a = appList[+t.dataset.app];
+  try { await invoke('launch_app', { id: a.id, name: a.name }); } catch { /* not found */ }
+  setTimeout(loadApps, 1500);
+});
+$('fbody').addEventListener('contextmenu', async e => {
+  e.preventDefault();
+  const t = e.target.closest('[data-app]'); if (!t || focus) return;
+  const a = appList[+t.dataset.app]; if (!a.pinned) return;
+  try { await invoke('pin_app', { id: a.id, on: false }); } catch { /* fine */ }
+  appsChanged(); loadApps();
+});
+$('fbody').addEventListener('input', e => { if (e.target.id === 'addq') renderAdd(e.target.value); });
+$('fbody').addEventListener('keydown', e => { if (e.target.id === 'addq' && e.key === 'Escape') { adding = null; renderApps(); } });
+addEventListener('contextmenu', e => e.preventDefault());
 
 // ---------------------------------------------------------------- what the main screen points at
 const QL_IMG = 'jpg jpeg png gif webp bmp svg ico avif'.split(' '), QL_VID = 'mp4 webm mov m4v ogv'.split(' '), QL_AUD = 'mp3 wav ogg m4a flac aac opus'.split(' ');
@@ -117,7 +196,7 @@ const QL_OFFICE = 'docx xlsx xlsm pptx'.split(' ');
 const NOT_TEXT = /^(exe|dll|msi|zip|rar|7z|iso|bin|dat|db|sys|lnk|doc|xls|ppt|psd|ai|mkv|avi|heic|tif|tiff|raw)$/;
 async function showFocus(f) {
   focus = f; const my = ++focusSeq;
-  if (!f) { renderRecent(); return; }
+  if (!f) { if (adding) renderAdd(adding.q); else renderApps(); return; }
   const isDir = f.kind === K.DIR || f.kind === K.TOOL || f.kind === K.LINK, ext = isDir ? '' : (f.name.split('.').pop() || '').toLowerCase();
   $('fH').textContent = isDir ? 'FOLDER' : (ext || 'file').toUpperCase();
   $('fmeta').innerHTML = `<b dir="auto">${esc(f.name)}</b><span dir="auto">${esc(f.path)} · ${isDir ? '' : fmt(f.size) + ' · '}${day(f.mtime)}</span>`;
@@ -194,9 +273,12 @@ let actDeb = null;
 listen('fs-activity', () => { clearTimeout(actDeb); actDeb = setTimeout(refreshToday, 4000); });
 listen('index-built', () => refreshToday());
 // the second screen should not take the keyboard: anything typed here goes to the main view's search
-addEventListener('keydown', e => { if (!saverOn && e.key.length === 1 && !e.ctrlKey && !e.altKey) invoke('companion_type', { key: e.key }).catch(() => {}); });
+addEventListener('keydown', e => { if (!saverOn && e.key.length === 1 && !e.ctrlKey && !e.altKey && !(e.target && e.target.tagName === 'INPUT')) invoke('companion_type', { key: e.key }).catch(() => {}); });
+listen('icons-ready', () => { iconRaw.clear(); iconThemed.clear(); loadApps(); });
+listen('apps-changed', () => loadApps());
 
-paintSky(); loadStatus(); tickClock(); tickStats(); refreshToday();
+paintSky(); loadStatus(); loadApps(); tickClock(); tickStats(); refreshToday();
 setInterval(tickClock, 1000);
 setInterval(tickStats, 2000);
 setInterval(refreshToday, 60 * 1000);
+setInterval(() => { loadStatus(); if (!adding) loadApps(); }, 5 * 60 * 1000);

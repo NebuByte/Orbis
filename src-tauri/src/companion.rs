@@ -45,10 +45,12 @@ struct Mem {
     roles: HashMap<String, &'static str>,
     /// the last set of screens the page was asked about (asked once per set)
     asked: String,
+    /// other screens are showing Orbis's panels (the main screen then leaves its side panels to them)
+    others: bool,
 }
 fn mem() -> &'static Mutex<Mem> {
     static M: OnceLock<Mutex<Mem>> = OnceLock::new();
-    M.get_or_init(|| Mutex::new(Mem { roles: HashMap::new(), asked: String::new() }))
+    M.get_or_init(|| Mutex::new(Mem { roles: HashMap::new(), asked: String::new(), others: false }))
 }
 
 fn saver_on(app: &AppHandle) -> bool {
@@ -152,6 +154,15 @@ pub fn sync(app: &AppHandle) {
                 let _ = w.hide();
             }
         }
+    }
+    // the main screen hands its stats and apps to the other screens while they show Orbis
+    let others = n > 0 && !saver;
+    let changed = {
+        let mut m = mem().lock().unwrap();
+        std::mem::replace(&mut m.others, others) != others
+    };
+    if changed {
+        let _ = app.emit_to("main", "others", others);
     }
     // showing them must not take the keyboard from the main screen
     if shown_new && !saver {

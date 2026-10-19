@@ -424,3 +424,5 @@ body.saver,body.saver *{cursor:none!important}
 .scr.main{cursor:default;color:var(--bg);background-color:var(--acc);box-shadow:0 0 18px color-mix(in srgb,var(--acc) 40%,transparent)}
 .scr.main span,.scr.main small{color:var(--bg);opacity:.8}
 .scrsum{text-align:center;margin:0 0 4px;font:12px var(--f-ui);color:var(--ink)}
+/* other screens show Orbis's stats and apps: the main screen leaves them out */
+body.others .data,body.others .dock{display:none}

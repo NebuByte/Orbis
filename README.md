@@ -91,8 +91,8 @@ what changed, where, and when. Any key, click or mouse movement brings you back.
 - **You choose what it searches.** File types by group, each one switchable, plus places to leave out
   (Windows, Program Files, AppData...). Changes apply at once, without a re-scan.
 - **Other screens.** With more screens connected, F11 shows them as they are arranged: click the ones that
-  should get Orbis's panels (a large preview of what you point at, today's activity, the PC's health and the
-  news, under the same starry sky) while the main screen keeps the globe. Click a screen again, or TURN OFF on
+  should get Orbis's panels (your apps, a large preview of what you point at, today's activity, the PC's
+  health and the news, under the same starry sky) while the main screen keeps just the globe and search. Click a screen again, or TURN OFF on
   that screen, to take Orbis off it; Shift+F11 shows the screens again. Orbis remembers the choice for
   those screens; in a window it is one screen only. Any size, resolution, arrangement or portrait screen;
   with several, they share the panels out. The screen saver covers every screen.
