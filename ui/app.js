@@ -453,12 +453,20 @@ function decideLead() {
 const leadList = () => lead === 'sem' ? semHits : nameHits;
 const secondList = () => lead === 'sem' ? nameHits : semHits;
 
+// a serial number, an invoice number, a code: something with digits, or "quoted words" - looked for
+// exactly inside documents too (search by meaning can't match a number)
+const exactWanted = q => setting('fulltext', true) && (/"[^"]{2,}"/.test(q) || q.split(/\s+/).some(w => /\d/.test(w) && w.replace(/[^\p{L}\p{N}]/gu, '').length >= 4));
+const codeOnly = q => q.split(/\s+/).filter(Boolean).every(w => /\d/.test(w) || /^".*"$/.test(w));
+let exact = null;
 async function runSearch(q, filters = null) {
   const my = ++seq;
   let r, a;
-  try { [r, a] = await Promise.all([invoke('search', { q, limit: 300, filters }), q && !filters ? invoke('apps_search', { q }) : Promise.resolve([])]); }
+  let ex = null;
+  try { [r, a, ex] = await Promise.all([invoke('search', { q, limit: 300, filters }), q && !filters ? invoke('apps_search', { q }) : Promise.resolve([]),
+    q && exactWanted(q) ? invoke('exact_search', { q, limit: 60 }).catch(() => null) : null]); }
   catch (e) { toast(String(e)); return; }
   if (my !== seq) return;                       // a newer keystroke already won
+  exact = ex && ex.hits.length ? { ...ex, q, hits: ex.hits.map(h => ({ ...h, kind: K.FILE, exact: true })) } : null;
   dropExtras(semHits);
   apps = a; total = r.total; nameMs = r.ms;
   if (apps.length) ensureIcons(apps).then(() => { if (my === seq) renderResults(); });
@@ -467,7 +475,7 @@ async function runSearch(q, filters = null) {
   sel = null; selInfo = null; hl = null; cursor = 0; moreSecond = false;
   decideLead(); renderAll(); showLit();
   clearTimeout(semDeb);
-  if (semOn && q.trim().length >= 3) semDeb = setTimeout(() => runDescribe(q, my, filters), 260);
+  if (semOn && q.trim().length >= 3 && !codeOnly(q)) semDeb = setTimeout(() => runDescribe(q, my, filters), 260);   // a number has no meaning to match
 }
 async function runDescribe(q, my, filters = null) {
   setSem('busy');
@@ -582,6 +590,15 @@ function nameRow(h, i, sub) {
     <span class="p2" title="${esc(where)}">${esc(shortPath(where))}</span>
     <span class="m">${meta}${places}${h.noisy ? '<span class="tag">copy / build</span>' : ''}${h.tooling ? '<span class="tag">tooling</span>' : ''}</span></div>`;
 }
+function exactRow(h, i) {
+  const where = h.path.slice(0, h.path.lastIndexOf('\\'));
+  const snip = esc(h.snip).replace(/\u0001/g, '<mark>').replace(/\u0002/g, '</mark>');
+  return `<div class="row${selHit === h ? ' on' : ''}${cursor === i ? ' cur' : ''}" data-r="${i}">
+    <span class="k t" style="color:${tintOf(h)}">${esc(extOf(h.name, K.FILE))}</span>
+    <span class="n" dir="auto">${esc(h.name)}</span>
+    <span class="s ex" dir="auto">${snip}</span>
+    <span class="p2" title="${esc(where)}">${esc(shortPath(where))} · ${day(h.mtime)}</span></div>`;
+}
 function semRow(h, i) {
   const where = h.chain.length ? pathOf(h.chain.slice(0, -1)) : h.path.slice(0, h.path.lastIndexOf('\\'));
   return `<div class="row${selHit === h ? ' on' : ''}${cursor === i ? ' cur' : ''}" data-r="${i}">
@@ -618,6 +635,10 @@ function renderResults() {
   $('rmeta').textContent = lead === 'sem' ? `${semMs.toFixed(0)} ms on NPU` : `${num(total)} · ${nameMs.toFixed(0)} ms`;
   let html = (pq.chips.length ? `<div class="fchips">${pq.chips.map(c => `<span>${esc(c)}</span>`).join('')}</div>` : '') + answerCard();
   const add = (h, fn) => { const i = rows.length; rows.push(h); return fn(h, i); };
+  if (exact && exact.q === pq.text) {
+    html += `<div class="sec"><span>IN FILES · ${num(exact.total)}${exact.total > exact.hits.length ? ` · top ${exact.hits.length}` : ''}</span><span class="secm">${exact.ms.toFixed(0)} ms</span></div>`;
+    exact.hits.forEach(h => { html += add(h, exactRow); });
+  }
   if (apps.length) { html += '<div class="sec"><span>APPS</span></div>'; apps.forEach(a => { html += add({ app: a }, (x, i) => `<div class="row app${cursor === i ? ' cur' : ''}" data-r="${i}"><span class="k">${iconHtml(a)}</span><span class="n" dir="auto">${esc(a.name)}${a.pinned ? '<i class="pin"></i>' : ''}</span></div>`); }); }
   const rowFn = h => h.src === 'sem' ? semRow : nameRow;
   if (L.length) {
@@ -645,7 +666,8 @@ function renderResults() {
     html += `<div class="sec"><span>${lead === 'sem' ? `ALSO BY NAME · ${num(total)}` : 'ALSO BY MEANING'}</span>${S2.length > 4 ? `<button type="button" data-more>${moreSecond ? 'LESS' : 'MORE'}</button>` : ''}</div>`;
     shown.forEach(h => { html += add(h, rowFn(h)); });
   }
-  if (!rows.length) html += semState === 'busy' ? '<div class="empty">Reading meaning…</div>' : '<div class="empty">Nothing found. Try fewer words, or describe what is inside the file.</div>';
+  if (!rows.length && exactWanted(pq.text) && setting('fulltext', true)) html += `<div class="empty">${textInfo && textInfo.files ? `Not in the names, and not inside your ${num(textInfo.files)} documents.` : 'Not in the names. Orbis is still reading your documents for exact text.'}</div>`;
+  else if (!rows.length) html += semState === 'busy' ? '<div class="empty">Reading meaning…</div>' : '<div class="empty">Nothing found. Try fewer words, or describe what is inside the file.</div>';
   $('rlist').innerHTML = html;
   const cur = $('rlist').querySelector('.cur'); if (cur) cur.scrollIntoView({ block: 'nearest' });
   if (qlOn && rows[cursor] !== qlFor) { if (canQuick(rows[cursor])) openQuick(rows[cursor]); else closeQuick(); }
@@ -989,7 +1011,7 @@ listen('others', e => document.body.classList.toggle('others', !!e.payload));
 listen('apps-changed', () => loadDock());
 $('win').onclick = toggleKiosk;
 $('exit').onclick = () => invoke('quit_app');
-$('gear').onclick = e => { e.stopPropagation(); const p = $('pop'); p.hidden = !p.hidden; $('gear').setAttribute('aria-expanded', String(!p.hidden)); if (!p.hidden) refreshStatus(); };
+$('gear').onclick = e => { e.stopPropagation(); const p = $('pop'); p.hidden = !p.hidden; $('gear').setAttribute('aria-expanded', String(!p.hidden)); if (!p.hidden) { refreshStatus(); loadTextInfo(); } };
 document.addEventListener('pointerdown', e => { if (!$('pop').hidden && !e.target.closest('#pop,#gear')) { $('pop').hidden = true; $('gear').setAttribute('aria-expanded', 'false'); } });
 $('auto').onclick = async () => {
   try { const on = await invoke('set_autostart', { on: !(st && st.autostart) }); if (st) st.autostart = on; refreshStatus(); toast(on ? 'Orbis will open when Windows starts' : 'Orbis no longer opens with Windows'); }
@@ -1580,7 +1602,7 @@ function renderPrefs() {
   $('psaver').setAttribute('aria-pressed', String(!!S.saver)); $('psaver').textContent = 'Screen saver: ' + (S.saver ? `ON · after ${S.saver_minutes} min` : 'OFF');
   $('psvmin').hidden = !S.saver;
   document.querySelectorAll('[data-svmin]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.svmin === S.saver_minutes)));
-  renderFeeds(); renderVoicePrefs();
+  renderFeeds(); renderVoicePrefs(); renderTextPref();
   $('plive').setAttribute('aria-pressed', String(!!S.live)); $('plive').textContent = 'Live activity: ' + (S.live ? 'ON' : 'OFF');
   $('psem').setAttribute('aria-pressed', String(!!(S.semantic && e.available)));
   $('psem').disabled = !caps.sem && !S.semantic; $('psem').title = caps.sem ? '' : caps.why.sem;
@@ -1591,6 +1613,17 @@ $('pfps').onclick = e => { const b = e.target.closest('[data-fps]'); if (b) setP
 $('pvis').onclick = e => { const b = e.target.closest('[data-vis]'); if (b) setPrefs({ visuals: b.dataset.vis }); };
 $('plive').onclick = () => setPrefs({ live: !setting('live', true) });
 $('pcomp').onclick = () => openScreens(true);
+let textInfo = null;
+async function loadTextInfo() { try { textInfo = await invoke('text_status'); } catch { /* fine */ } renderTextPref(); }
+function renderTextPref() {
+  const on = setting('fulltext', true), t = textInfo || {};
+  $('ptext').setAttribute('aria-pressed', String(on && !!t.available));
+  $('ptext').textContent = 'Exact text in documents: ' + (!t.available ? 'needs the engine' : on ? 'ON' : 'OFF');
+  $('ptextline').innerHTML = !t.available ? '<span>Install search by meaning first: the same engine reads the documents.</span>'
+    : !on ? '' : t.running ? `<span>reading</span> ${num(t.done)} <span>of</span> ${num(t.of)} <span>new or changed documents</span>`
+    : t.files ? `${num(t.files)} <span>documents read · numbers and codes are found inside them</span>` : '<span>starts reading your documents in a minute</span>';
+}
+$('ptext').onclick = () => { if (textInfo && !textInfo.available) { openSetup(false); return; } setPrefs({ fulltext: !setting('fulltext', true) }).then(loadTextInfo); };
 $('psem').onclick = () => {
   const e = st && st.sem || {};
   if (e.installing) return;
@@ -2426,7 +2459,7 @@ setInterval(() => { if (G.size) computeHeat(); }, 600000);   // heat ages: re-ra
 (async () => {
   glInit(); resize(); applyTheme('ice', false); tickClock(); startLoop();
   const s = await refreshStatus();
-  if (s) { applyTheme(s.theme, false); kiosk = s.kiosk; renderWin(); if (s.saver_active) setSaver(true); loadVoice(); }
+  if (s) { applyTheme(s.theme, false); kiosk = s.kiosk; renderWin(); if (s.saver_active) setSaver(true); loadVoice(); loadTextInfo(); }
   // what this PC can run smoothly: limits for the settings, and anything saved beyond them is brought down
   invoke('system_profile').then(p => { profile = p; computeCaps(); renderPrefs(); clampToCaps(); }).catch(() => {});
   refreshNews(); loadWsCmds();

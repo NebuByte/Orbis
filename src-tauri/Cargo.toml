@@ -30,6 +30,8 @@ drag = "2"
 # voice: push-to-talk from anywhere (Ctrl+Alt+Space), and the microphone for the page without a prompt
 tauri-plugin-global-shortcut = "2"
 webview2-com = "0.39"
+# exact text inside documents: SQLite full-text search (FTS5), built in
+rusqlite = { version = "0.32", features = ["bundled"] }
 
 [profile.release]
 opt-level = 3

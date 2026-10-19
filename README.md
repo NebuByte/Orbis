@@ -41,6 +41,14 @@ Boost), otherwise on the Intel GPU or the processor.
 
 ![A question answered from the documents on the PC](docs/screenshots/ask-documents.jpg)
 
+### Exact text inside documents
+
+Type a serial number, an invoice number or a part code (anything with digits), or "words in quotes", and
+Orbis also looks for it **inside** your documents: every PDF page, every Excel cell (numbers too, old `.xls`
+included), Word, PowerPoint and text files, wherever they are on the map. The matching documents come first
+under **IN FILES**, with the line around the match. The text is read once in the background (at idle
+priority) and kept in a local SQLite full-text index, so the search itself takes milliseconds.
+
 ### Space to preview
 
 Move to a result with the arrows and press Space: pictures, PDFs, video, text and code, Word, Excel

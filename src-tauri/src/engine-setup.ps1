@@ -1,5 +1,5 @@
 # Orbis: install the descriptive-search engine into one folder, nothing outside it.
-#   1. uv (a small Python manager) -> a private Python 3.12 + OpenVINO, tokenizers, numpy, pypdf
+#   1. uv (a small Python manager) -> a private Python 3.12 + OpenVINO, tokenizers, numpy, pypdf, xlrd
 #   2. the language model (intfloat/multilingual-e5-small, ONNX, ~470 MB) from Hugging Face
 #   3. a check of which AI devices OpenVINO sees (NPU / GPU / CPU)
 # Progress lines for Orbis:  STEP <percent> <message>   DEVICES <json>   ERROR <message>
@@ -25,7 +25,7 @@ try {
     if ($LASTEXITCODE) { throw 'could not create the Python environment' }
   }
   Step 30 'Installing OpenVINO and helpers'
-  & $uv pip install --python $py openvino tokenizers numpy pypdf huggingface_hub 2>&1 | Out-Null
+  & $uv pip install --python $py openvino tokenizers numpy pypdf xlrd huggingface_hub 2>&1 | Out-Null
   if ($LASTEXITCODE) { throw 'could not install OpenVINO' }
   if (-not (Test-Path "$Dir\model\onnx\model.onnx")) {
     Step 55 'Downloading the language model (about 470 MB)'
