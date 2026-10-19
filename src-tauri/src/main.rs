@@ -598,7 +598,8 @@ fn enter_saver(app: &AppHandle) {
     let _ = app.emit("saver", true);
     let _ = app.emit("orbis-lock", sv.lock.load(Ordering::SeqCst));
     nudge_companion(app);
-    // Windows is still switching back from its screen-saver desktop: take the keys once it has
+    // Windows is still switching back from its screen-saver desktop, and turns down settings changes until it
+    // has: pause its timer and take the keys again once it is back
     {
         let app = app.clone();
         std::thread::spawn(move || {
@@ -607,6 +608,7 @@ fn enter_saver(app: &AppHandle) {
                 if !app.state::<Saver>().active.load(Ordering::SeqCst) {
                     return;
                 }
+                windows_saver_timer(false);
                 if let Some(w) = main_window(&app) {
                     let _ = w.set_focus();
                 }
