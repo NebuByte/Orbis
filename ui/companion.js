@@ -283,11 +283,10 @@ async function renderDay() {
 const vizT = new Float32Array(48), vizV = new Float32Array(48);
 let vizLast = 0;
 listen('audio', e => { const b = e.payload.bands || []; for (let i = 0; i < 48; i++) vizT[i] = (b[i] || 0) / 255; });
-// the line (settings: Music on the other screens -> LINE): one glowing line across, spiking up and down
-// with the sound - the bass in the middle, the treble out to both ends - and under it the track's name,
-// as Windows' media controls tell it (Spotify, a YouTube tab...)
+// the line (settings: Music on the other screens -> LINE): one smooth line across that rises into peaks
+// with the sound - the bass on the left, the treble on the right - and under it the track, as Windows'
+// media controls tell it (Spotify, a YouTube tab...)
 let track = null, trackAt = 0;
-const MONO = getComputedStyle(document.documentElement).getPropertyValue('--f-mono').trim() || 'Consolas, monospace';
 function fitText(g, s, w) {
   if (g.measureText(s).width <= w) return s;
   let lo = 0, hi = s.length;
@@ -297,31 +296,30 @@ function fitText(g, s, w) {
 function drawLine(g, W, H, now, quiet) {
   if (now - trackAt > 3000) { trackAt = now; invoke('now_playing').then(r => { track = r; }).catch(() => { track = null; }); }
   const portrait = H > W, x0 = portrait ? W * .08 : W * .4, x1 = portrait ? W * .92 : W * .95;
-  const cy = portrait ? H * .3 : H * .46, A = portrait ? H * .1 : H * .17, n = 160, tt = now / 1000;
+  const cy = portrait ? H * .3 : H * .5, A = portrait ? H * .1 : H * .14, n = 64, tt = now / 1000;
   const acc = skyRgb(sky.acc), lit = skyRgb(sky.lit);
-  // the spikes: every point a band (mirrored, bass at the centre), alternately up and down
-  g.beginPath();
+  const pts = [];
   for (let i = 0; i <= n; i++) {
-    const d = Math.abs(i - n / 2) / (n / 2), k = Math.min(47, Math.floor(d * 48));
-    const v = quiet ? .02 + .02 * Math.sin(tt * 1.5 + i * .3) : Math.pow(vizV[k], 1.6);
-    const h = v * A * Math.sqrt(Math.sin(Math.PI * i / n)) * (i % 2 ? -1 : 1);   // settles to nothing at both ends
-    const x = x0 + (x1 - x0) * i / n;
-    if (i) g.lineTo(x, cy - h); else g.moveTo(x, cy - h);
+    const f = i / n * 47, k = Math.floor(f), b = vizV[Math.min(47, k + 1)];          // between two bands
+    const v = quiet ? .015 * (1 + Math.sin(tt * 1.2 + i * .25)) : Math.pow(vizV[k] + (b - vizV[k]) * (f - k), 2);
+    const ends = Math.min(1, i / (n * .08), (n - i) / (n * .08));                    // settles flat at both ends
+    pts.push([x0 + (x1 - x0) * i / n, cy - v * A * ends]);
   }
+  // one smooth stroke through the points
+  g.beginPath(); g.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < n; i++) g.quadraticCurveTo(pts[i][0], pts[i][1], (pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2);
+  g.lineTo(pts[n][0], pts[n][1]);
   const fade = g.createLinearGradient(x0, 0, x1, 0);
-  fade.addColorStop(0, `rgba(${acc},0)`); fade.addColorStop(.18, `rgba(${acc},.85)`); fade.addColorStop(.5, `rgba(${lit},1)`);
-  fade.addColorStop(.82, `rgba(${acc},.85)`); fade.addColorStop(1, `rgba(${acc},0)`);
-  g.strokeStyle = fade; g.lineWidth = 1.6; g.lineJoin = 'miter'; g.shadowColor = `rgba(${acc},.9)`; g.shadowBlur = 12;
+  fade.addColorStop(0, `rgba(${acc},0)`); fade.addColorStop(.25, `rgba(${acc},.9)`); fade.addColorStop(.75, `rgba(${acc},.9)`); fade.addColorStop(1, `rgba(${acc},0)`);
+  g.strokeStyle = fade; g.lineWidth = 1.5; g.shadowColor = `rgba(${acc},.6)`; g.shadowBlur = 6;
   g.stroke(); g.shadowBlur = 0;
-  // the track
+  // the track, one quiet line: title - artist (dimmer while paused)
   if (track && track.title) {
-    const w = x1 - x0, mid = (x0 + x1) / 2;
+    const s = track.artist ? `${track.title} — ${track.artist}` : track.title;
     g.textAlign = 'center'; g.textBaseline = 'top';
-    g.font = `300 ${Math.round(Math.min(34, H * .032))}px "Bahnschrift Light", Bahnschrift, "Segoe UI", sans-serif`;
-    g.fillStyle = `rgba(${lit},.95)`; g.fillText(fitText(g, track.title, w * .9), mid, cy + A + 34);
-    const sub = [track.artist, track.app].filter(Boolean).join(' · ') + (track.playing ? '' : ' · paused');
-    g.font = `12px ${MONO}`; g.fillStyle = `rgba(${acc},.85)`;
-    if (sub.trim()) g.fillText(fitText(g, sub.toUpperCase(), w * .9), mid, cy + A + 34 + Math.min(34, H * .032) + 12);
+    g.font = `300 ${Math.round(Math.min(20, H * .02))}px "Bahnschrift Light", Bahnschrift, "Segoe UI", sans-serif`;
+    g.fillStyle = `rgba(${lit},${track.playing ? .85 : .4})`;
+    g.fillText(fitText(g, s, (x1 - x0) * .8), (x0 + x1) / 2, cy + A + 28);
   }
 }
 function drawViz(now) {
