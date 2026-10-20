@@ -142,6 +142,24 @@ fn full() -> String {
     "full".into()
 }
 
+/// This copy of Orbis is only the screen saver over a locked PC (Windows started it on its own screen-saver
+/// desktop): it draws, and does none of Orbis's background work - the Orbis behind the lock does that.
+static OVER_LOCK: AtomicBool = AtomicBool::new(false);
+fn over_lock() -> bool {
+    OVER_LOCK.load(Ordering::SeqCst)
+}
+/// one line per screen-saver start, in %LOCALAPPDATA%\Orbis\saver.log (kept short)
+fn saver_log(what: &str) {
+    let f = data_dir().join("saver.log");
+    let mut text = std::fs::read_to_string(&f).unwrap_or_default();
+    if text.len() > 16_000 {
+        text = text[text.len() - 8_000..].to_string();
+        text = text[text.find('\n').map_or(0, |i| i + 1)..].to_string();
+    }
+    text.push_str(&format!("{} {what}\n", now()));
+    let _ = std::fs::write(f, text);
+}
+
 fn data_dir() -> PathBuf {
     PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into())).join("Orbis")
 }
@@ -554,9 +572,6 @@ mod handoff {
         if !running() {
             return false;
         }
-        if crate::lockscreen::locked() {
-            return true; // locked: the open Orbis is behind the lock screen, so keep Windows' lock screen up
-        }
         unsafe {
             let go = OpenEventW(EVENT_MODIFY_STATE, 0, w(GO).as_ptr());
             if go == 0 {
@@ -616,7 +631,10 @@ fn enter_saver(app: &AppHandle) {
             }
         });
     }
-    // catch up on indexing while nobody is using the PC
+    // catch up on indexing while nobody is using the PC (the Orbis behind a locked PC does that, not this copy)
+    if over_lock() {
+        return;
+    }
     let app = app.clone();
     std::thread::spawn(move || {
         let shared = app.state::<Shared>();
@@ -763,11 +781,11 @@ fn start_index(app: AppHandle, force: bool) {
                 Some(ix) => {
                     // stale, or built with other drives / places left out than the settings say now
                     let scope_ok = std::fs::read_to_string(scope_file()).is_ok_and(|t| t == scope_print(&settings_of(&app2)));
-                    need_build = now() - ix.built_at > REFRESH_AFTER_SECS || !scope_ok;
+                    need_build = (now() - ix.built_at > REFRESH_AFTER_SECS || !scope_ok) && !over_lock();
                     *s.idx.write().unwrap() = Some(Arc::new(ix));
                     let _ = app2.emit("index-ready", ());
                 }
-                None => need_build = true,
+                None => need_build = !over_lock(),
             }
         }
         if need_build {
@@ -1531,13 +1549,23 @@ fn main() {
     if kind == Launch::Preview {
         return; // the tiny preview in Windows' screen-saver dialog: nothing to draw there
     }
-    if kind == Launch::Saver && handoff::forward() {
-        return; // the open Orbis was the screen saver, and it has ended
+    // a locked PC: Windows shows its screen-saver desktop over the lock screen, and the open Orbis is behind the
+    // lock where nobody can see it - so this copy draws the screen saver itself, with its own browser data
+    if kind == Launch::Saver && lockscreen::locked() {
+        OVER_LOCK.store(true, Ordering::SeqCst);
+        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", data_dir().join("saver-webview"));
+        saver_log("over the lock screen");
+    } else if kind == Launch::Saver {
+        let handed = handoff::forward();
+        saver_log(if handed { "handed to the open Orbis" } else { "on its own (Orbis was not open)" });
+        if handed {
+            return; // the open Orbis is the screen saver now; ending lets Windows show it
+        }
     }
     migrate_from_twin();
     let settings = load_settings();
     let quiet = args.iter().any(|a| a == "--autostart") && settings.tray_start && kind == Launch::Normal;
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // push-to-talk from anywhere in Windows (registered only while voice is on)
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -1552,9 +1580,13 @@ fn main() {
                     }
                 })
                 .build(),
-        )
-        // a second start (the screen saver, a shortcut) hands over to the Orbis already running
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        );
+    // a second start (the screen saver, a shortcut) hands over to the Orbis already running - except the
+    // screen saver over a locked PC, which has to draw on Windows' screen-saver desktop itself
+    let builder = if over_lock() {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if launch_kind(&argv) == Launch::Saver {
                 enter_idle_saver(app);
             } else if launch_kind(&argv) == Launch::Normal {
@@ -1566,6 +1598,8 @@ fn main() {
                 }
             }
         }))
+    };
+    let app = builder
         .manage(Saver { active: AtomicBool::new(false), only: AtomicBool::new(kind == Launch::Saver), was_min: AtomicBool::new(false), was_hidden: AtomicBool::new(false), lock: AtomicBool::new(false) })
         .manage(Shared {
             idx: RwLock::new(None),
@@ -1584,6 +1618,17 @@ fn main() {
             let h = app.handle().clone();
             *app.state::<Shared>().moves.write().unwrap() = load_moves();
             app.state::<apps::Apps>().load_cached();
+            if over_lock() {
+                // only the screen saver: the map from the cache, the other screens, and the screen kept on
+                if let Some(w) = main_window(&h) {
+                    apply_kiosk(&w, settings.kiosk);
+                }
+                enter_idle_saver(&h);
+                companion::start(h.clone());
+                lockscreen::start();
+                start_index(h, false);
+                return Ok(());
+            }
             {
                 let h2 = h.clone();
                 std::thread::spawn(move || {
