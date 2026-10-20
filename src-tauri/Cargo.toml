@@ -32,8 +32,9 @@ tauri-plugin-global-shortcut = "2"
 webview2-com = "0.39"
 # exact text inside documents: SQLite full-text search (FTS5), built in
 rusqlite = { version = "0.32", features = ["bundled"] }
-# the music visualizer: what the PC plays (WASAPI loopback); already in the tree through Tauri
-windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
+# the music visualizer: what the PC plays (WASAPI loopback) and its name (Windows' media controls);
+# already in the tree through Tauri
+windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Media_Control", "Foundation"] }
 
 [profile.release]
 opt-level = 3

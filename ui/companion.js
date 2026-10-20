@@ -282,61 +282,47 @@ async function renderDay() {
 // calm breath.
 const vizT = new Float32Array(48), vizV = new Float32Array(48);
 let vizLast = 0;
-let vizBass = 0;   // the low end as plain loudness (never clipped): what the heart monitor's beats follow
-listen('audio', e => { const b = e.payload.bands || []; for (let i = 0; i < 48; i++) vizT[i] = (b[i] || 0) / 255; vizBass = e.payload.bass || 0; });
-// the heart monitor (settings: Music on the other screens -> LINE): one line swept left to right, as on a
-// hospital monitor, fading with age. A beat in the music (the bass jumping) draws a heartbeat - P wave,
-// spike, T wave - as tall as the beat is loud; the rest of the sound makes the line tremble. Nothing
-// playing: a calm resting pulse.
-const ECG_N = 900, ECG_RATE = 260;                                   // samples across, samples a second
-const ecg = { ys: new Float32Array(ECG_N), head: 0, carry: 0, queue: [], bassAvg: 0, bassTop: .05, lastBeat: 0, lastRest: 0, drift: 0, driftV: 0 };
-const BEAT = [0, .05, .09, .1, .07, .02, 0, 0, -.06, -.1, .35, .95, .55, -.4, -.22, 0, 0, 0, .04, .1, .16, .19, .17, .12, .06, .02, 0];
-function drawEcg(g, W, H, now, dt, quiet) {
-  let mids = 0; for (let i = 14; i < 34; i++) mids += vizV[i]; mids /= 20;
-  // a beat: the low end jumping well above its level of the last half second (raw loudness, so a song
-  // that is loud all the way through still has beats); as tall as it is against the song's loudest
-  const b = vizBass;
-  ecg.bassTop = Math.max(b, ecg.bassTop * Math.pow(.6, dt));          // the song's loudest low end, easing off
-  if (!quiet && b > ecg.bassAvg * 1.35 && b > ecg.bassTop * .35 && now - ecg.lastBeat > 280) {
-    ecg.lastBeat = now; const k = .45 + .65 * Math.min(1, b / ecg.bassTop); ecg.queue = BEAT.flatMap(v => [v * k, v * k]);
-  } else if (quiet && now - ecg.lastRest > 1100) {
-    ecg.lastRest = now; ecg.queue = BEAT.flatMap(v => [v * .42, v * .42]);
-  }
-  ecg.bassAvg += (b - ecg.bassAvg) * Math.min(1, dt * 2);
-  ecg.carry += dt * ECG_RATE;
-  for (; ecg.carry >= 1; ecg.carry--) {
-    // between beats the line drifts gently with the rest of the sound (smoothed, not noise)
-    ecg.driftV += ((Math.random() - .5) * mids * .5 - ecg.drift * .08) * .06; ecg.driftV *= .9; ecg.drift += ecg.driftV;
-    ecg.ys[ecg.head] = (ecg.queue.length ? ecg.queue.shift() : 0) + (quiet ? 0 : ecg.drift * .25);
-    ecg.head = (ecg.head + 1) % ECG_N;
-  }
+listen('audio', e => { const b = e.payload.bands || []; for (let i = 0; i < 48; i++) vizT[i] = (b[i] || 0) / 255; });
+// the line (settings: Music on the other screens -> LINE): one glowing line across, spiking up and down
+// with the sound - the bass in the middle, the treble out to both ends - and under it the track's name,
+// as Windows' media controls tell it (Spotify, a YouTube tab...)
+let track = null, trackAt = 0;
+const MONO = getComputedStyle(document.documentElement).getPropertyValue('--f-mono').trim() || 'Consolas, monospace';
+function fitText(g, s, w) {
+  if (g.measureText(s).width <= w) return s;
+  let lo = 0, hi = s.length;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (g.measureText(s.slice(0, m) + '…').width <= w) lo = m; else hi = m - 1; }
+  return s.slice(0, lo) + '…';
+}
+function drawLine(g, W, H, now, quiet) {
+  if (now - trackAt > 3000) { trackAt = now; invoke('now_playing').then(r => { track = r; }).catch(() => { track = null; }); }
   const portrait = H > W, x0 = portrait ? W * .08 : W * .4, x1 = portrait ? W * .92 : W * .95;
-  const cy = portrait ? H * .32 : H / 2, A = portrait ? H * .12 : H * .2, step = (x1 - x0) / (ECG_N - 1);
+  const cy = portrait ? H * .3 : H * .46, A = portrait ? H * .1 : H * .17, n = 160, tt = now / 1000;
   const acc = skyRgb(sky.acc), lit = skyRgb(sky.lit);
-  // monitor paper: a faint grid and the baseline
-  g.strokeStyle = `rgba(${acc},.05)`; g.lineWidth = 1; g.beginPath();
-  for (let x = x0; x <= x1 + 1; x += (x1 - x0) / 20) { g.moveTo(x, cy - A * 1.2); g.lineTo(x, cy + A * 1.2); }
-  for (let y = -6; y <= 6; y++) { g.moveTo(x0, cy + y * A * .2); g.lineTo(x1, cy + y * A * .2); }
-  g.stroke();
-  // the trace, oldest (just past the gap) dim to newest (at the head) bright, in short pieces
-  const gap = 14; g.lineJoin = 'round'; g.lineCap = 'round'; g.lineWidth = 2.2;
-  g.shadowColor = `rgba(${acc},.9)`; g.shadowBlur = 10;
-  for (let s = gap; s < ECG_N - 1; s += 30) {
-    const age = 1 - s / ECG_N;                                         // 1 = oldest
-    g.strokeStyle = `rgba(${age < .15 ? lit : acc},${(.12 + .88 * (1 - age)).toFixed(3)})`;
-    g.beginPath(); let started = false;
-    for (let j = s; j <= Math.min(s + 30, ECG_N - 1); j++) {
-      const i = (ecg.head + j) % ECG_N;
-      if (i === 0 && started) break;                                 // the sweep wraps: no line back across
-      const x = x0 + i * step, y = cy - ecg.ys[i] * A;
-      if (started) g.lineTo(x, y); else { g.moveTo(x, y); started = true; }
-    }
-    g.stroke();
+  // the spikes: every point a band (mirrored, bass at the centre), alternately up and down
+  g.beginPath();
+  for (let i = 0; i <= n; i++) {
+    const d = Math.abs(i - n / 2) / (n / 2), k = Math.min(47, Math.floor(d * 48));
+    const v = quiet ? .02 + .02 * Math.sin(tt * 1.5 + i * .3) : Math.pow(vizV[k], 1.6);
+    const h = v * A * Math.sqrt(Math.sin(Math.PI * i / n)) * (i % 2 ? -1 : 1);   // settles to nothing at both ends
+    const x = x0 + (x1 - x0) * i / n;
+    if (i) g.lineTo(x, cy - h); else g.moveTo(x, cy - h);
   }
-  // the bright point writing the line
-  const hi = (ecg.head - 1 + ECG_N) % ECG_N, hx = x0 + hi * step, hy = cy - ecg.ys[hi] * A;
-  g.fillStyle = `rgba(${lit},1)`; g.shadowBlur = 18; g.beginPath(); g.arc(hx, hy, 3.2, 0, Math.PI * 2); g.fill();
-  g.shadowBlur = 0;
+  const fade = g.createLinearGradient(x0, 0, x1, 0);
+  fade.addColorStop(0, `rgba(${acc},0)`); fade.addColorStop(.18, `rgba(${acc},.85)`); fade.addColorStop(.5, `rgba(${lit},1)`);
+  fade.addColorStop(.82, `rgba(${acc},.85)`); fade.addColorStop(1, `rgba(${acc},0)`);
+  g.strokeStyle = fade; g.lineWidth = 1.6; g.lineJoin = 'miter'; g.shadowColor = `rgba(${acc},.9)`; g.shadowBlur = 12;
+  g.stroke(); g.shadowBlur = 0;
+  // the track
+  if (track && track.title) {
+    const w = x1 - x0, mid = (x0 + x1) / 2;
+    g.textAlign = 'center'; g.textBaseline = 'top';
+    g.font = `300 ${Math.round(Math.min(34, H * .032))}px "Bahnschrift Light", Bahnschrift, "Segoe UI", sans-serif`;
+    g.fillStyle = `rgba(${lit},.95)`; g.fillText(fitText(g, track.title, w * .9), mid, cy + A + 34);
+    const sub = [track.artist, track.app].filter(Boolean).join(' · ') + (track.playing ? '' : ' · paused');
+    g.font = `12px ${MONO}`; g.fillStyle = `rgba(${acc},.85)`;
+    if (sub.trim()) g.fillText(fitText(g, sub.toUpperCase(), w * .9), mid, cy + A + 34 + Math.min(34, H * .032) + 12);
+  }
 }
 function drawViz(now) {
   if (!saverOn) return;
@@ -352,7 +338,7 @@ function drawViz(now) {
   }
   energy /= 48;
   const quiet = energy < .03, tt = now / 1000;
-  if (settings.viz === 'line') { drawEcg(g, W, H, now, dt, quiet); return; }
+  if (settings.viz === 'line') { drawLine(g, W, H, now, quiet); return; }
   const portrait = H > W, cx = portrait ? W / 2 : W * .67, cy = portrait ? H * .34 : H / 2;
   const R = Math.min(portrait ? W * .22 : W * .13, H * (portrait ? .16 : .19));
   const bass = (vizV[0] + vizV[1] + vizV[2] + vizV[3] + vizV[4]) / 5, beat = quiet ? .5 + .5 * Math.sin(tt * .8) : bass;

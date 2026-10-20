@@ -20,9 +20,6 @@ static GEN: AtomicU64 = AtomicU64::new(0);
 struct Frame {
     bands: Vec<u8>,
     level: f32,
-    /// the low end (40-160 Hz) as plain loudness, never clipped: beats show up here even when the bands
-    /// sit at the top of their scale
-    bass: f32,
 }
 
 /// Start listening (the screen saver began).
@@ -33,7 +30,7 @@ pub fn start(app: &AppHandle) {
         if let Err(e) = listen(&app, gen) {
             eprintln!("music visualizer: {e}");
         }
-        let _ = app.emit("audio", Frame { bands: vec![0; BANDS], level: 0.0, bass: 0.0 });
+        let _ = app.emit("audio", Frame { bands: vec![0; BANDS], level: 0.0 });
     });
 }
 
@@ -112,9 +109,6 @@ fn analyse(ring: &[f32], at: usize, rate: f32) -> Frame {
     }
     fft(&mut re, &mut im);
     let hz_per_bin = rate / N as f32;
-    let bass = (((40.0 / hz_per_bin).ceil() as usize).max(1)..((160.0 / hz_per_bin).ceil() as usize).min(N / 2))
-        .map(|k| (re[k] * re[k] + im[k] * im[k]).sqrt() * 4.0 / N as f32)
-        .fold(0f32, f32::max);
     let (lo, hi) = (40f32, 16_000f32.min(rate / 2.0));
     let bands = (0..BANDS)
         .map(|b| {
@@ -132,7 +126,7 @@ fn analyse(ring: &[f32], at: usize, rate: f32) -> Frame {
             (((db + 70.0) / 64.0).clamp(0.0, 1.0) * 255.0) as u8
         })
         .collect();
-    Frame { bands, level: (sq / N as f32).sqrt(), bass }
+    Frame { bands, level: (sq / N as f32).sqrt() }
 }
 
 /// In-place radix-2 FFT (N is a power of two).

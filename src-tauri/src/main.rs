@@ -10,6 +10,7 @@ mod companion;
 mod env;
 mod fulltext;
 mod index;
+mod media;
 mod news;
 mod preview;
 mod reclaim;
@@ -98,7 +99,7 @@ struct Settings {
     #[serde(default)]
     saver_lock: bool,
     /// the music visualizer on the other screens during the screen saver: "ring" (bars around a circle) or
-    /// "line" (one line, like a heart monitor)
+    /// "line" (one line across, spiking with the sound, and the track's name)
     #[serde(default = "ring")]
     viz: String,
     /// set by the UI when this PC could not keep the motion smooth: 1 = no 60 fps, 2 = also lite effects
@@ -1688,7 +1689,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             news::news, news::check_feed, news::open_link, preview::preview_text, preview::preview_office, folder_items, activity, reclaim_report, recycle_items, drag_out, answer,
             workspaces::workspaces, workspaces::save_workspace, workspaces::delete_workspace, workspaces::open_workspace, scope_options, check_folder, status, base_graph, search, describe, describe_warm, reindex_docs, details, open_item, reveal_item,
-            vscode_item, rebuild, apps_search, apps_top, app_icons, pin_app, run_command, set_autostart, launch_app, sys_stats, set_kiosk, set_theme, quit_app, system_profile, install_engine, update_settings, exit_saver, start_saver, sky_span,
+            vscode_item, rebuild, apps_search, apps_top, app_icons, pin_app, run_command, set_autostart, launch_app, sys_stats, set_kiosk, set_theme, quit_app, system_profile, install_engine, update_settings, exit_saver, start_saver, sky_span, media::now_playing,
             voice::voice_status, voice::voice_hear, voice::voice_warm, voice::voice_install, companion::companion_type, companion::screens, companion::set_screens, companion::companion_off, fulltext::text_status, fulltext::exact_search, orbis_lock,
             win_minimize, win_toggle_maximize, win_hide
         ])
