@@ -50,6 +50,12 @@ extern "system" {
     fn GetTickCount64() -> u64;
 }
 
+/// running on the battery right now (unplugged)
+pub fn on_battery() -> bool {
+    let mut p = PowerStatus::default();
+    unsafe { GetSystemPowerStatus(&mut p) != 0 && p.ACLineStatus == 0 }
+}
+
 #[derive(Serialize)]
 pub struct Drive {
     pub name: String,

@@ -9,6 +9,7 @@ mod companion;
 mod env;
 mod fulltext;
 mod index;
+mod lockscreen;
 mod news;
 mod preview;
 mod reclaim;
@@ -552,6 +553,9 @@ mod handoff {
     pub fn forward() -> bool {
         if !running() {
             return false;
+        }
+        if crate::lockscreen::locked() {
+            return true; // locked: the open Orbis is behind the lock screen, so keep Windows' lock screen up
         }
         unsafe {
             let go = OpenEventW(EVENT_MODIFY_STATE, 0, w(GO).as_ptr());
@@ -1626,6 +1630,7 @@ fn main() {
             }
             companion::start(h.clone());
             fulltext::start(h.clone());
+            lockscreen::start();
             start_index(h, false);
             Ok(())
         })
