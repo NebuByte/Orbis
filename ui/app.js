@@ -2239,8 +2239,9 @@ async function clampToCaps() {
   if (!caps.sem && setting('semantic', false)) patch.semantic = false;
   if (Object.keys(patch).length) await setPrefs(patch);
 }
+// the screen saver runs as smooth as Orbis does (it used to drop to 30)
 const fpsTarget = () => {
-  if (saverOn || !caps.fps60) return 30;
+  if (!caps.fps60) return 30;
   const f = setting('fps', 'auto');
   return f === '30' || (f === 'auto' && onBattery()) ? 30 : 60;
 };
