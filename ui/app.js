@@ -247,14 +247,24 @@ function resize() {
   // the web of lines is drawn at normal (CSS) resolution and scaled up by the screen: 2.25x fewer pixels
   // (and anti-aliasing samples) for the GPU each frame; the core, glows and labels stay sharp on fx
   glc.width = Math.round(W * GL_DPR); glc.height = Math.round(H * GL_DPR);
-  drawBackdrop();
+  drawBackdrop(); refreshSpan();
 }
 // the backdrop: a starfield thickest along a diagonal band, with soft nebula clouds in the theme's
 // colours. Drawn once per theme and screen size, so it costs nothing per frame.
 const bgc = $('bg');
 function drawBackdrop() {
   if (!sprites || !W) return;
-  drawSky(bgc, theme, W, H);   // sky.js
+  drawSky(bgc, theme, W, H, undefined, skySpan);   // sky.js
+}
+// full screen, this screen shows its part of one sky over every screen (the other screens draw the rest);
+// asked again once a size change has settled
+let skySpan = null, spanT = null;
+function refreshSpan() {
+  clearTimeout(spanT);
+  spanT = setTimeout(async () => {
+    let s = null; try { s = await invoke('sky_span'); } catch { /* an older build */ }
+    if (JSON.stringify(s) !== JSON.stringify(skySpan)) { skySpan = s; drawBackdrop(); }
+  }, 400);
 }
 addEventListener('resize', () => { resize(); if (drift.on) fitGlobe(); else if (!searching() && !sel) fitAll(); else refit(); });
 

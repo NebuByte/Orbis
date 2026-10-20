@@ -106,3 +106,27 @@ body.companion.saver .cbar,body.companion.saver .cgrid{display:none}
 .shealth b{display:block;font:600 22px var(--f-hd);color:var(--lit);text-align:center}
 .slock{display:none;font:600 11px var(--f-hd);letter-spacing:.32em;color:var(--acc);opacity:.75}
 body.olock .slock{display:block}
+/* The screen saver on the other screens: the main screen keeps the clock and the PC's health; these show
+   your day on one side and the music visualizer on the other */
+#viz,.sday{display:none}
+body.saver .csaver{position:fixed;inset:0}
+body.saver .sclock,body.saver .sdate,body.saver .shealth{display:none}
+body.saver #viz{display:block;position:absolute;inset:0;width:100%;height:100%}
+body.saver .sday{display:block;position:absolute;left:6vw;top:50%;transform:translateY(-50%);width:min(30vw,440px);z-index:1}
+body.saver .slock{position:absolute;bottom:6vh;left:0;right:0;text-align:center}
+@media (orientation:portrait){body.saver .sday{left:8vw;right:8vw;top:auto;bottom:8vh;transform:none;width:auto}}
+.sday h2{font:700 11px var(--f-hd);letter-spacing:.34em;color:var(--acc);margin:0 0 6px}
+.sday .ddate{font:300 min(3.2vw,34px)/1.15 "Bahnschrift Light",Bahnschrift,var(--f-hd);color:var(--lit);margin:0 0 26px;letter-spacing:.02em}
+.sday .dblk{margin:0 0 24px}
+.sday h3{font:700 9.5px var(--f-hd);letter-spacing:.24em;color:var(--dim);margin:0 0 8px}
+.sday .dbig{font:14px/1.5 var(--f-ui);color:var(--ink);margin:0 0 8px}
+.sday .dbig b{font:600 22px var(--f-hd);color:var(--lit);margin-right:4px}
+.sday .dlist{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.sday .dlist li{display:flex;justify-content:space-between;gap:14px;font:13px/1.35 var(--f-ui);color:var(--ink)}
+.sday .dlist li span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sday .dlist li em{font:12px var(--f-mono);font-style:normal;color:var(--dim);flex:none}
+.sday .dnews li{display:block}
+.sday .dnews small{display:block;font:600 9px var(--f-hd);letter-spacing:.16em;color:var(--acc);margin-bottom:2px}
+.sday .dnews b{font:500 13.5px/1.4 var(--f-ui);color:var(--ink)}
+.sday .dnow{font:600 15px/1.4 var(--f-ui);color:var(--lit)}
+.sday .dnow small{display:block;font:12px var(--f-mono);color:var(--acc)}

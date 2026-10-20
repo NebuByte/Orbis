@@ -1,8 +1,8 @@
 // Orbis on a second screen (the "companion"): while the main screen shows the globe, this one shows
 // the PC's health, today's activity, your apps (or, while the main screen points at a result, a large
-// preview of it), and the news. During the screen saver it shows a
-// big clock and the health, so no screen is left showing the desktop. It reads the same data as the
-// main view; nothing here changes anything.
+// preview of it), and the news. During the screen saver (the main screen has the clock and the health)
+// it shows your day and a music visualizer, so no screen is left showing the desktop. It reads the same
+// data as the main view; nothing here changes anything.
 const { invoke, convertFileSrc } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const $ = id => document.getElementById(id);
@@ -27,10 +27,14 @@ function applyTheme(key) {
   sky = t; themeKey = THEMES[key] ? key : 'ice'; paintSky();
   if (appList.length) ensureIcons(appList).then(() => { if (!focus) renderApps(); });
 }
-// each screen its own stars: the seed comes from where the screen is
-let sky = THEMES.ice, themeKey = 'ice';
-const paintSky = () => drawSky($('bg'), sky, innerWidth, innerHeight, 20261017 + Math.abs(screenX * 7 + screenY * 13) + 1);
-addEventListener('resize', paintSky);
+// one sky over every screen, each drawing its own part (sky_span); a window that does not fill its screen
+// gets stars of its own, seeded by where it is
+let sky = THEMES.ice, themeKey = 'ice', spanT = null;
+async function paintSky() {
+  let span = null; try { span = await invoke('sky_span'); } catch { /* an older build */ }
+  drawSky($('bg'), sky, innerWidth, innerHeight, span ? 20261017 : 20261017 + Math.abs(screenX * 7 + screenY * 13) + 1, span);
+}
+addEventListener('resize', () => { clearTimeout(spanT); spanT = setTimeout(paintSky, 300); });
 async function loadStatus() {
   try {
     const st = await invoke('status');
@@ -88,7 +92,7 @@ async function tickStats() {
 }
 
 // ---------------------------------------------------------------- today
-let todayBusy = false;
+let todayBusy = false, todayInfo = null;
 async function refreshToday() {
   if (todayBusy) return; todayBusy = true;
   try {
@@ -100,7 +104,10 @@ async function refreshToday() {
     const byFolder = new Map();
     for (const h of r.files) { const f = h.chain[h.chain.length - 2]; if (f) byFolder.set(f.name, (byFolder.get(f.name) || 0) + 1); }
     $('tsum').innerHTML = r.total ? `<b>${num(r.total)}</b> file${r.total === 1 ? '' : 's'} changed in <b>${num(r.folders.length)}</b> place${r.folders.length === 1 ? '' : 's'} so far today.` : 'A quiet day so far: no files changed.';
-    $('tfold').innerHTML = [...byFolder].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([n, c]) => `<li><span dir="auto">${esc(n)}</span><em>${num(c)}</em></li>`).join('');
+    const top = [...byFolder].sort((a, b) => b[1] - a[1]);
+    $('tfold').innerHTML = top.slice(0, 8).map(([n, c]) => `<li><span dir="auto">${esc(n)}</span><em>${num(c)}</em></li>`).join('');
+    todayInfo = { total: r.total, places: r.folders.length, top: top.slice(0, 3) };
+    renderDay();
   } catch { /* the index is still loading */ }
   todayBusy = false;
 }
@@ -225,7 +232,7 @@ async function showFocus(f) {
 }
 
 // ---------------------------------------------------------------- news
-let newsTimer = null;
+let newsTimer = null, newsItems = [];
 async function renderNewsCard() {
   clearTimeout(newsTimer);
   const on = !!settings.news;
@@ -234,6 +241,7 @@ async function renderNewsCard() {
   if (!on) return;
   let items = [];
   try { items = await invoke('news', { feeds: settings.news_feeds || [] }); } catch { /* offline */ }
+  newsItems = items; renderDay();
   $('nlist').innerHTML = items.slice(0, 30).map((n, i) => `<li><button type="button" data-n="${i}"><small>${esc(n.source)}</small><b dir="auto">${esc(n.title)}</b></button></li>`).join('') || '<li class="cempty">No headlines right now.</li>';
   $('nlist').onclick = e => { const b = e.target.closest('[data-n]'); if (b) invoke('open_link', { url: items[+b.dataset.n].link }).catch(() => {}); };
   newsTimer = setTimeout(renderNewsCard, 15 * 60 * 1000);
@@ -245,6 +253,77 @@ function setSaver(on) {
   saverOn = on; saverT0 = performance.now(); saverPt = null;
   document.body.classList.toggle('saver', on); $('csaver').hidden = !(on || role === 'clock');
   tickClock(); tickStats();
+  clearInterval(dayTimer);
+  if (on) { renderDay(); dayTimer = setInterval(renderDay, 10000); vizLast = 0; requestAnimationFrame(drawViz); }
+}
+
+// ---------------------------------------------------------------- your day (the screen saver, one side)
+// the date, what changed on the PC today and the headlines, turning every 20 s; this PC's own sections
+// (dayParts) add theirs on top
+let dayTimer = null;
+const dayParts = [];
+async function renderDay() {
+  if (!saverOn) return;
+  const d = new Date(), t = todayInfo, s = n => n === 1 ? '' : 's';
+  let html = `<h2>YOUR DAY</h2><p class="ddate">${esc(d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))}</p>`;
+  for (const part of dayParts) { try { html += (await part()) || ''; } catch { /* that part is unavailable */ } }
+  if (t) html += `<div class="dblk"><h3>ON THIS PC TODAY</h3><p class="dbig">${t.total ? `<b>${num(t.total)}</b> file${s(t.total)} changed in ${num(t.places)} place${s(t.places)}` : 'A quiet day: no files changed yet.'}</p>`
+    + (t.top.length ? `<ul class="dlist">${t.top.map(([n, c]) => `<li><span dir="auto">${esc(n)}</span><em>${num(c)}</em></li>`).join('')}</ul>` : '') + '</div>';
+  if (settings.news && newsItems.length) {
+    const from = Math.floor(Date.now() / 20000) * 3 % newsItems.length, pick = [0, 1, 2].map(i => newsItems[(from + i) % newsItems.length]);
+    html += `<div class="dblk"><h3>HEADLINES</h3><ul class="dlist dnews">${pick.map(n => `<li><small>${esc(n.source)}</small><b dir="auto">${esc(n.title)}</b></li>`).join('')}</ul></div>`;
+  }
+  if (saverOn) $('sday').innerHTML = html;
+}
+
+// ---------------------------------------------------------------- the music visualizer (the other side)
+// a ring of bars around a soft core, from what the PC is playing (48 bands from the Rust side, about 30
+// a second); bass at the top, treble at the bottom, the same on both halves. Nothing playing: a slow,
+// calm breath.
+const vizT = new Float32Array(48), vizV = new Float32Array(48);
+let vizLast = 0;
+listen('audio', e => { const b = e.payload.bands || []; for (let i = 0; i < 48; i++) vizT[i] = (b[i] || 0) / 255; });
+function drawViz(now) {
+  if (!saverOn) return;
+  requestAnimationFrame(drawViz);
+  const dt = vizLast ? Math.min(.1, (now - vizLast) / 1000) : .016; vizLast = now;
+  const cv = $('viz'), W = innerWidth, H = innerHeight, dpr = Math.min(2, devicePixelRatio || 1);
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  let energy = 0;
+  for (let i = 0; i < 48; i++) {
+    const up = vizT[i] > vizV[i], rate = up ? 18 : 5;              // rises fast, falls slowly
+    vizV[i] += (vizT[i] - vizV[i]) * Math.min(1, rate * dt); energy += vizV[i];
+  }
+  energy /= 48;
+  const quiet = energy < .03, tt = now / 1000;
+  const portrait = H > W, cx = portrait ? W / 2 : W * .67, cy = portrait ? H * .34 : H / 2;
+  const R = Math.min(portrait ? W * .22 : W * .13, H * (portrait ? .16 : .19));
+  const bass = (vizV[0] + vizV[1] + vizV[2] + vizV[3] + vizV[4]) / 5, beat = quiet ? .5 + .5 * Math.sin(tt * .8) : bass;
+  // the core: a soft glow that swells with the bass
+  const glow = g.createRadialGradient(cx, cy, 0, cx, cy, R * (1.05 + beat * .25));
+  glow.addColorStop(0, `rgba(${skyRgb(sky.acc)},${(quiet ? .08 : .14) + beat * .18})`); glow.addColorStop(1, `rgba(${skyRgb(sky.acc)},0)`);
+  g.fillStyle = glow; g.beginPath(); g.arc(cx, cy, R * 1.3, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = `rgba(${skyRgb(sky.acc)},.35)`; g.lineWidth = 1; g.beginPath(); g.arc(cx, cy, R * .94, 0, Math.PI * 2); g.stroke();
+  // the bars: 96 around the ring, mirrored left and right
+  const n = 96, w = Math.max(2, R * Math.PI * 2 / n * .42);
+  g.lineCap = 'round'; g.lineWidth = w;
+  for (let i = 0; i < n; i++) {
+    const k = i < 48 ? i : 95 - i;
+    // a curve on the level, so loud parts stand out instead of every bar sitting near the top
+    const v = quiet ? .05 + .035 * (1 + Math.sin(tt * 1.1 + i * .2)) : Math.pow(vizV[k], 1.5);
+    const a = -Math.PI / 2 + (i + .5) / n * Math.PI * 2, r1 = R + 4 + v * R * .8;
+    g.strokeStyle = `rgba(${skyRgb(v > .6 ? sky.lit : sky.acc)},${.35 + v * .65})`;
+    g.beginPath(); g.moveTo(cx + Math.cos(a) * R, cy + Math.sin(a) * R); g.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); g.stroke();
+  }
+  // an inner wave tracing the same bands
+  g.strokeStyle = `rgba(${skyRgb(sky.lit)},.4)`; g.lineWidth = 1.2; g.beginPath();
+  for (let i = 0; i <= n; i++) {
+    const k = (i % n) < 48 ? i % n : 95 - (i % n), v = quiet ? .03 * Math.sin(tt * 1.6 + i * .33) : Math.pow(vizV[k], 1.5);
+    const a = -Math.PI / 2 + i / n * Math.PI * 2, r = R * (.78 + v * .14);
+    if (i) g.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); else g.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+  }
+  g.stroke();
 }
 const endSaver = () => { if (saverOn && performance.now() - saverT0 > 1500) invoke('exit_saver'); };
 ['keydown', 'pointerdown', 'wheel'].forEach(ev => addEventListener(ev, endSaver, true));

@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod apps;
+mod audio;
 mod companion;
 mod env;
 mod fulltext;
@@ -609,6 +610,7 @@ fn enter_saver(app: &AppHandle) {
     let _ = app.emit("saver", true);
     let _ = app.emit("orbis-lock", sv.lock.load(Ordering::SeqCst));
     nudge_companion(app);
+    audio::start(app);
     // Windows may still be switching back from its screen-saver desktop: take the keys again once it is back
     {
         let app = app.clone();
@@ -647,6 +649,24 @@ fn enter_saver(app: &AppHandle) {
     });
 }
 
+/// Where this window's screen sits among all the screens, in physical pixels: [x, y, w, h] of its screen, then
+/// [x, y, w, h] of the box around every screen - so each screen draws its own part of one sky. None while
+/// the window does not fill its screen (a normal window keeps a sky of its own).
+#[tauri::command]
+fn sky_span(window: WebviewWindow) -> Option<[i32; 8]> {
+    let m = window.current_monitor().ok()??;
+    let (p, s, ws) = (m.position(), m.size(), window.outer_size().ok()?);
+    if ws.width.abs_diff(s.width) > 8 || ws.height.abs_diff(s.height) > 8 {
+        return None;
+    }
+    let all = window.available_monitors().ok()?;
+    let x0 = all.iter().map(|a| a.position().x).min()?;
+    let y0 = all.iter().map(|a| a.position().y).min()?;
+    let x1 = all.iter().map(|a| a.position().x + a.size().width as i32).max()?;
+    let y1 = all.iter().map(|a| a.position().y + a.size().height as i32).max()?;
+    Some([p.x, p.y, s.width as i32, s.height as i32, x0, y0, x1 - x0, y1 - y0])
+}
+
 /// The screen saver, now (the Preview button).
 #[tauri::command]
 fn start_saver(app: AppHandle) {
@@ -665,6 +685,7 @@ fn exit_saver(app: AppHandle) {
         unsafe { LockWorkStation() };
     }
     let _ = app.emit("orbis-lock", false);
+    audio::stop();
     if sv.only.load(Ordering::SeqCst) {
         app.state::<sem::Sem>().stop();
         app.exit(0);
@@ -1660,7 +1681,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             news::news, news::check_feed, news::open_link, preview::preview_text, preview::preview_office, folder_items, activity, reclaim_report, recycle_items, drag_out, answer,
             workspaces::workspaces, workspaces::save_workspace, workspaces::delete_workspace, workspaces::open_workspace, scope_options, check_folder, status, base_graph, search, describe, describe_warm, reindex_docs, details, open_item, reveal_item,
-            vscode_item, rebuild, apps_search, apps_top, app_icons, pin_app, run_command, set_autostart, launch_app, sys_stats, set_kiosk, set_theme, quit_app, system_profile, install_engine, update_settings, exit_saver, start_saver,
+            vscode_item, rebuild, apps_search, apps_top, app_icons, pin_app, run_command, set_autostart, launch_app, sys_stats, set_kiosk, set_theme, quit_app, system_profile, install_engine, update_settings, exit_saver, start_saver, sky_span,
             voice::voice_status, voice::voice_hear, voice::voice_warm, voice::voice_install, companion::companion_type, companion::screens, companion::set_screens, companion::companion_off, fulltext::text_status, fulltext::exact_search, orbis_lock,
             win_minimize, win_toggle_maximize, win_hide
         ])
@@ -1668,6 +1689,7 @@ fn main() {
         .expect("error while building Orbis");
     app.run(|app, ev| {
         if let RunEvent::Exit = ev {
+            audio::stop();
             app.state::<sem::Sem>().stop();
             app.state::<voice::Voice>().stop();
         }
