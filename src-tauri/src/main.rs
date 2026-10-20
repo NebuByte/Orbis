@@ -97,6 +97,10 @@ struct Settings {
     /// the idle screen saver asks for the password when it ends (Orbis locks the PC as it ends)
     #[serde(default)]
     saver_lock: bool,
+    /// the music visualizer on the other screens during the screen saver: "ring" (bars around a circle) or
+    /// "line" (one line, like a heart monitor)
+    #[serde(default = "ring")]
+    viz: String,
     /// set by the UI when this PC could not keep the motion smooth: 1 = no 60 fps, 2 = also lite effects
     #[serde(default)]
     perf_cap: u8,
@@ -123,6 +127,9 @@ fn off() -> String {
 }
 fn ten() -> u32 {
     10
+}
+fn ring() -> String {
+    "ring".into()
 }
 impl Default for Settings {
     fn default() -> Self {

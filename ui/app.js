@@ -1638,6 +1638,7 @@ function renderPrefs() {
   $('pcap').innerHTML = esc(why.join(' ')) + (S.perf_cap ? '<button type="button" id="pretry">TRY AGAIN</button>' : '');
   $('psvlock').hidden = !S.saver;
   $('psvlock').setAttribute('aria-pressed', String(!!S.saver_lock));
+  document.querySelectorAll('[data-viz]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.viz === (S.viz || 'ring'))));
   document.querySelectorAll('[data-svmin]').forEach(b => b.setAttribute('aria-pressed', String(S.saver ? +b.dataset.svmin === S.saver_minutes : b.dataset.svmin === '0')));
   renderFeeds(); renderVoicePrefs(); renderTextPref();
   $('plive').setAttribute('aria-pressed', String(!!S.live));
@@ -1680,6 +1681,7 @@ $('psvmin').onclick = async e => {
   else if (m && !was && setting('saver', false)) toast(`Orbis is now the screen saver, after ${m} idle minute${m > 1 ? 's' : ''}`);
 };
 $('plock').onclick = () => { $('pop').hidden = true; $('gear').setAttribute('aria-expanded', 'false'); invoke('orbis_lock'); };
+$('pviz').onclick = e => { const b = e.target.closest('[data-viz]'); if (b) setPrefs({ viz: b.dataset.viz }); };
 $('psvlock').onclick = () => setPrefs({ saver_lock: !setting('saver_lock', false) });
 $('psvprev').onclick = () => { $('pop').hidden = true; $('gear').setAttribute('aria-expanded', 'false'); invoke('start_saver'); };
 const deviceName = d => ({ NPU: 'the NPU', GPU: 'the Intel GPU', CPU: 'the CPU' }[d] || 'the best device here');
