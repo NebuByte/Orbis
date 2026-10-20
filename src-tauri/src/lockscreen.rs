@@ -20,7 +20,7 @@ extern "system" {
 #[link(name = "kernel32")]
 extern "system" {
     fn SetThreadExecutionState(flags: u32) -> u32;
-    fn LocalFree(p: *mut Guid) -> isize;
+    fn LocalFree(h: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
 }
 #[link(name = "powrprof")]
 extern "system" {
@@ -56,7 +56,7 @@ fn screen_off_after() -> u32 {
         } else {
             PowerReadACValueIndex(0, scheme, &SUB_VIDEO, &VIDEO_IDLE, &mut v)
         };
-        LocalFree(scheme);
+        LocalFree(scheme.cast());
         if r == 0 {
             v
         } else {
