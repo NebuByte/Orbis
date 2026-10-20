@@ -50,12 +50,6 @@ extern "system" {
     fn GetTickCount64() -> u64;
 }
 
-/// running on the battery right now (unplugged)
-pub fn on_battery() -> bool {
-    let mut p = PowerStatus::default();
-    unsafe { GetSystemPowerStatus(&mut p) != 0 && p.ACLineStatus == 0 }
-}
-
 #[derive(Serialize)]
 pub struct Drive {
     pub name: String,
@@ -76,23 +70,26 @@ pub struct Stats {
 
 #[derive(Default)]
 pub struct Sys {
-    last: Mutex<(u64, u64)>, // (idle, kernel+user) at the previous sample
+    last: Mutex<(u64, u64, Option<std::time::Instant>, f32)>, // (idle, kernel+user, when, the reading then)
 }
 
 impl Sys {
     pub fn sample(&self) -> Stats {
-        // CPU: share of non-idle time since the previous call
+        // CPU: share of non-idle time since the previous reading. One reading a second at most, shared by
+        // every screen that asks - each asking for its own stretch of time made the screens disagree.
+        let mut last = self.last.lock().unwrap();
+        let fresh = last.2.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(900));
+        let mut cpu = last.3;
         let (mut i, mut k, mut u) = (FileTime::default(), FileTime::default(), FileTime::default());
-        let mut cpu = 0.0;
-        if unsafe { GetSystemTimes(&mut i, &mut k, &mut u) } != 0 {
+        if !fresh && unsafe { GetSystemTimes(&mut i, &mut k, &mut u) } != 0 {
             let (idle, total) = (i.v(), k.v() + u.v()); // kernel time includes idle time
-            let mut last = self.last.lock().unwrap();
             let (di, dt) = (idle.saturating_sub(last.0), total.saturating_sub(last.1));
             if last.1 != 0 && dt > 0 {
                 cpu = (1.0 - di as f32 / dt as f32).clamp(0.0, 1.0) * 100.0;
             }
-            *last = (idle, total);
+            *last = (idle, total, Some(std::time::Instant::now()), cpu);
         }
+        drop(last);
         let mut m = MemoryStatusEx {
             dwLength: std::mem::size_of::<MemoryStatusEx>() as u32,
             dwMemoryLoad: 0,
