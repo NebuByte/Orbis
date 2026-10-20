@@ -1,7 +1,8 @@
 //! The locked PC. Windows turns the screen off one minute after you lock it (its hidden "console lock
-//! display off timeout"), and changing that setting stops the lock-screen slideshow. So while the PC is
-//! locked, Orbis keeps the display on - the way a playing video does - for as long as your own "turn off
-//! my screen after" time, then lets Windows turn it off.
+//! display off timeout"), and changing that setting stops the lock-screen slideshow. So the Orbis screen
+//! saver over a locked PC keeps the display on - the way a playing video does - for as long as your own
+//! "turn off my screen after" time, then lets Windows turn it off. Only that copy holds it, and only once
+//! it runs: held any earlier, the same request keeps Windows from starting the screen saver at all.
 
 use std::time::{Duration, Instant};
 

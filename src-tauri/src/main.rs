@@ -1675,7 +1675,6 @@ fn main() {
             }
             companion::start(h.clone());
             fulltext::start(h.clone());
-            lockscreen::start();
             start_index(h, false);
             Ok(())
         })
