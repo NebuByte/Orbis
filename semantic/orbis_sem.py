@@ -132,7 +132,74 @@ def _decode(b):
         return b.decode('cp1256', 'ignore')       # Arabic Windows code page
 
 
+def member_bytes(path: str) -> bytes:
+    """A file inside an archive (<archive>|<path inside>, as Orbis lists them): its bytes, taken out
+    with 7-Zip (ORBIS_7Z, set by Orbis when it is installed) or else Windows' own tar.exe."""
+    import subprocess
+    arc, inner = path.split('|', 1)
+    z = os.environ.get('ORBIS_7Z') or ''
+    cmd = [z, 'e', '-so', '-spd', '-p-', arc, inner.replace('/', '\\')] if z else ['tar.exe', '-xOf', arc, inner]
+    try:
+        return subprocess.run(cmd, capture_output=True, timeout=180, creationflags=0x08000000).stdout
+    except Exception:
+        return b''
+
+
+def via_temp(path: str, read):
+    """read(file) on a file inside an archive: taken out into a temporary file, read, deleted."""
+    import tempfile
+    data = member_bytes(path)
+    if not data or len(data) > MAX_BYTES:
+        return ''
+    fd, tmp = tempfile.mkstemp(suffix=os.path.splitext(path)[1])
+    try:
+        os.write(fd, data)
+        os.close(fd)
+        return read(Path(tmp))
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+def unpack(arc: str, inners: list, dest: str):
+    """Take several files out of one archive at once, into dest: a solid 7z or rar is unpacked once
+    for all of them, not once per file. 7-Zip and tar.exe both keep names from climbing out of dest."""
+    import subprocess
+    z = os.environ.get('ORBIS_7Z') or ''
+    try:
+        if z:
+            lst = os.path.join(dest, '.orbis-list')
+            with open(lst, 'w', encoding='utf-8') as f:
+                f.write('\n'.join(i.replace('/', '\\') for i in inners))
+            subprocess.run([z, 'x', '-y', '-spd', '-p-', '-scsUTF-8', '-o' + dest, arc, '@' + lst],
+                           capture_output=True, timeout=1800, creationflags=0x08000000)
+            os.remove(lst)
+        else:
+            for k in range(0, len(inners), 40):            # tar.exe takes the names on its command line
+                subprocess.run(['tar.exe', '-xf', arc, '-C', dest] + inners[k:k + 40],
+                               capture_output=True, timeout=1800, creationflags=0x08000000)
+    except Exception:
+        pass
+
+
+def by_archive(items):
+    """items are (path, ...): ordinary paths first, then the files inside each archive, grouped, each
+    group as (archive, [(item, path inside)]) - so an archive is opened once for all its documents."""
+    plain, groups = [], {}
+    for it in items:
+        if '|' in it[0]:
+            arc, inner = it[0].split('|', 1)
+            groups.setdefault(arc, []).append((it, inner))
+        else:
+            plain.append(it)
+    return plain, [(arc, m[k:k + 200]) for arc, m in groups.items() for k in range(0, len(m), 200)]
+
+
 def extract(p: Path):
+    if '|' in str(p):
+        return via_temp(str(p), extract)
     ext = p.suffix.lower()
     try:
         if ext == '.pdf':
@@ -161,6 +228,8 @@ def extract(p: Path):
 
 def full_text(p: Path, limit=80000):
     """The whole readable text of a document (first ~80,000 characters), paragraphs kept."""
+    if '|' in str(p):
+        return via_temp(str(p), lambda f: full_text(f, limit))
     import html
     ext = p.suffix.lower()
     try:
@@ -244,6 +313,28 @@ def walk(roots):
                         continue
                     if st.st_size <= MAX_BYTES:
                         yield fp, int(st.st_mtime), st.st_size
+    yield from archive_docs(roots)
+
+
+def archive_docs(roots):
+    """The documents inside archives in these folders, as <archive>|<path inside> (Orbis lists the
+    archives into archives.db; this only reads that list)."""
+    import sqlite3
+    db = Path(os.environ['LOCALAPPDATA']) / 'Orbis' / 'archives.db'
+    if not db.exists():
+        return
+    try:
+        con = sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)
+        rows = con.execute('select a.path, a.mtime, m.inner, m.size from member m join arch a on a.id = m.arch where a.ok = 1 and a.sw = 0').fetchall()
+        con.close()
+    except sqlite3.Error:
+        return
+    under = [r.lower().rstrip('\\') + '\\' for r in roots]
+    for arc, mtime, inner, size in rows:
+        low = arc.lower()
+        if os.path.splitext(inner)[1].lower() in EXT and size <= MAX_BYTES and any(low.startswith(r) for r in under) \
+                and not any(part in SKIP for part in low.split('\\')):
+            yield f'{arc}|{inner}', int(mtime), int(size)
 
 
 # ---------------------------------------------------------------- store
@@ -321,9 +412,9 @@ def index(roots):
             pending_text.clear()
             pending_meta.clear()
 
-    for path, mtime, size in todo:
-        p = Path(path)
-        chunks, snip = passages(p, extract(p))
+    def one(path, mtime, size, real):
+        nonlocal step
+        chunks, snip = passages(Path(path), extract(Path(real)))
         pending_text.extend(chunks)
         pending_meta.append(({'path': path, 'mtime': mtime, 'size': size, 'snip': snip}, len(chunks)))
         if len(pending_text) >= 64:
@@ -333,6 +424,19 @@ def index(roots):
             print(json.dumps({'done': step, 'of': len(todo), 'sec': round(time.time() - t0)}), flush=True)
             save_store(files, np.vstack([base] + new_vecs))
             write_status(running=True, done=step, of=len(todo), files=len(files), built=prev_built)
+
+    import shutil, tempfile
+    plain, groups = by_archive(todo)
+    for path, mtime, size in plain:
+        one(path, mtime, size, path)
+    for arc, part in groups:                  # each archive's documents unpacked together, then removed
+        dest = tempfile.mkdtemp(prefix='orbis-sem-')
+        try:
+            unpack(arc, [inner for _, inner in part], dest)
+            for (path, mtime, size), inner in part:
+                one(path, mtime, size, os.path.join(dest, inner.replace('/', os.sep)))
+        finally:
+            shutil.rmtree(dest, ignore_errors=True)
     flush()
     allv = np.vstack([base] + new_vecs) if new_vecs else base
     save_store(files, allv)

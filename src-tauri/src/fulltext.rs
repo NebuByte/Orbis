@@ -109,6 +109,12 @@ pub fn refresh(app: &AppHandle, force: bool) {
                     }
                     out.push_str(&format!("{}\t{}\t{}\n", ix.mtime[i], ix.size[i], path));
                 }
+                // and the documents inside archives (<archive>|<path inside>): the reader takes each one out
+                for (p, m, s) in crate::archives::documents(DOC_EXT, 60 * 1024 * 1024) {
+                    if !p.contains('\t') && !p.contains('\n') {
+                        out.push_str(&format!("{m}\t{s}\t{p}\n"));
+                    }
+                }
                 out
             };
             std::fs::create_dir_all(data()).map_err(|e| e.to_string())?;
@@ -119,6 +125,7 @@ pub fn refresh(app: &AppHandle, force: bool) {
                 .arg(script())
                 .arg("index")
                 .arg(&lf)
+                .env("ORBIS_7Z", crate::archives::seven_zip().unwrap_or_default())
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -206,7 +213,7 @@ pub async fn exact_search(q: String, limit: usize) -> Result<TextOut, String> {
             .query_map(rusqlite::params![fq, limit.clamp(1, 200) as i64], |r| {
                 let path: String = r.get(0)?;
                 Ok(TextHit {
-                    name: path.rsplit('\\').next().unwrap_or(&path).to_string(),
+                    name: crate::archives::display_name(&path).to_string(),
                     mtime: r.get::<_, i64>(1)? as u32,
                     size: r.get::<_, i64>(2)? as u64,
                     snip: r.get::<_, String>(3)?.split_whitespace().collect::<Vec<_>>().join(" "),
@@ -215,7 +222,7 @@ pub async fn exact_search(q: String, limit: usize) -> Result<TextOut, String> {
             })
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok)
-            .filter(|h| std::path::Path::new(&h.path).exists())
+            .filter(|h| crate::archives::exists(&h.path))
             .collect();
         Ok(TextOut { total, ms: t.elapsed().as_secs_f32() * 1000.0, hits })
     })

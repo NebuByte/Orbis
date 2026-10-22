@@ -49,6 +49,15 @@ included), Word, PowerPoint and text files, wherever they are on the map. The ma
 under **IN FILES**, with the line around the match. The text is read once in the background (at idle
 priority) and kept in a local SQLite full-text index, so the search itself takes milliseconds.
 
+### Inside archives
+
+The files in your zip, 7z, rar and tar archives are found like any other file: by name (under **INSIDE
+ARCHIVES**, with where they sit, e.g. `Backups › 2024.zip › Reports`), by the exact text in them, and by what
+they are about. Space previews one and Enter opens it: just that file is taken out, into a temporary folder.
+Orbis lists the archives in the background with [7-Zip](https://www.7-zip.org) when it is installed (every
+format, names in any language), or else with Windows' own `tar.exe`. Software packages (driver packs,
+installers' payloads, zipped code projects) are remembered as archives only, without their thousands of parts.
+
 ### Space to preview
 
 Move to a result with the arrows and press Space: pictures, PDFs, video, text and code, Word, Excel

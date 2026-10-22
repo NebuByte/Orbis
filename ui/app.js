@@ -421,6 +421,21 @@ function collapseDupes(list) {
   return out;
 }
 // a path you can read at a glance: where it starts (drive, project) and where it ends
+// a file inside an archive is <archive>|<path inside>: its name is its own, and its place reads
+// "Folder › Archive.zip › Inside"
+const inArc = p => !!p && p.includes('|');
+const fileName = p => p.split(/[\\/|]/).pop();
+function placeOf(p) {
+  if (!inArc(p)) return p.slice(0, p.lastIndexOf('\\'));
+  const [a, inner] = p.split('|');
+  return [a, ...inner.split('/').slice(0, -1)].join(' › ');
+}
+const showPath = p => inArc(p) ? p.replace('|', ' › ').replace(/\//g, ' › ') : p;
+function shortPlace(p) {
+  if (!inArc(p)) return shortPath(placeOf(p));
+  const [a, inner] = p.split('|'), dirs = inner.split('/').slice(0, -1);
+  return [shortPath(a), ...(dirs.length > 2 ? ['…', dirs[dirs.length - 1]] : dirs)].join(' › ');
+}
 function shortPath(p) {
   const parts = p.split('\\').filter(Boolean);
   return (parts.length <= 4 ? parts : [...parts.slice(0, 3), '…', parts[parts.length - 1]]).join(' › ');
@@ -433,10 +448,10 @@ function diffPath(p, ref) {
   const mid = a.slice(Math.max(1, i - 1), i + 2), endAt = Math.max(1, i - 1) + mid.length;
   return [a[0], i > 2 ? '…' : null, ...mid, endAt < a.length - 1 ? '…' : null, endAt < a.length ? a[a.length - 1] : null].filter(Boolean).join(' › ');
 }
-let openDupes = new Set(), openFolders = new Set();
+let openDupes = new Set(), openFolders = new Set(), arcs = null, arcsOpen = false;
 function makeSemHit(h) {
   const chain = h.chain.map(g => addNode(g, false)), node = chain.length ? chain[chain.length - 1] : null;
-  return { src: 'sem', node, chain, name: node ? node.name : h.path.split('\\').pop(), path: h.path, kind: K.FILE, size: h.size, mtime: h.mtime, score: h.score, pct: pct(h.score), snip: h.snip, noisy: h.noisy, folder: chain.length > 1 ? chain[chain.length - 2] : null };
+  return { src: 'sem', node, chain, name: node ? node.name : fileName(h.path), path: h.path, kind: K.FILE, size: h.size, mtime: h.mtime, score: h.score, pct: pct(h.score), snip: h.snip, noisy: h.noisy, folder: chain.length > 1 ? chain[chain.length - 2] : null };
 }
 // lit lines: name results take turns across folders so one busy folder cannot use them all
 function numberName() {
@@ -471,12 +486,14 @@ let exact = null;
 async function runSearch(q, filters = null) {
   const my = ++seq;
   let r, a;
-  let ex = null;
-  try { [r, a, ex] = await Promise.all([invoke('search', { q, limit: 300, filters }), q && !filters ? invoke('apps_search', { q }) : Promise.resolve([]),
-    q && exactWanted(q) ? invoke('exact_search', { q, limit: 60 }).catch(() => null) : null]); }
+  let ex = null, ar = [];
+  try { [r, a, ex, ar] = await Promise.all([invoke('search', { q, limit: 300, filters }), q && !filters ? invoke('apps_search', { q }) : Promise.resolve([]),
+    q && exactWanted(q) ? invoke('exact_search', { q, limit: 60 }).catch(() => null) : null,
+    q && !filters ? invoke('archive_search', { q, limit: 60 }).catch(() => []) : []]); }
   catch (e) { toast(String(e)); return; }
   if (my !== seq) return;                       // a newer keystroke already won
   exact = ex && ex.hits.length ? { ...ex, q, hits: ex.hits.map(h => ({ ...h, kind: K.FILE, exact: true })) } : null;
+  arcs = ar && ar.length ? { q, hits: ar.map(h => ({ ...h, src: 'arc', kind: K.FILE })) } : null; arcsOpen = false;
   dropExtras(semHits);
   apps = a; total = r.total; nameMs = r.ms;
   if (apps.length) ensureIcons(apps).then(() => { if (my === seq) renderResults(); });
@@ -601,21 +618,29 @@ function nameRow(h, i, sub) {
     <span class="m">${meta}${places}${h.noisy ? '<span class="tag">copy / build</span>' : ''}${h.tooling ? '<span class="tag">tooling</span>' : ''}</span></div>`;
 }
 function exactRow(h, i) {
-  const where = h.path.slice(0, h.path.lastIndexOf('\\'));
+  const where = placeOf(h.path);
   const snip = esc(h.snip).replace(/\u0001/g, '<mark>').replace(/\u0002/g, '</mark>');
   return `<div class="row${selHit === h ? ' on' : ''}${cursor === i ? ' cur' : ''}" data-r="${i}">
     <span class="k t" style="color:${tintOf(h)}">${esc(extOf(h.name, K.FILE))}</span>
     <span class="n" dir="auto">${esc(h.name)}</span>
     <span class="s ex" dir="auto">${snip}</span>
-    <span class="p2" title="${esc(where)}">${esc(shortPath(where))} · ${day(h.mtime)}</span></div>`;
+    <span class="p2" title="${esc(where)}">${esc(shortPlace(h.path))} · ${day(h.mtime)}</span></div>`;
+}
+// a file inside an archive, found by its name
+function arcRow(h, i) {
+  return `<div class="row${selHit === h ? ' on' : ''}${cursor === i ? ' cur' : ''}" data-r="${i}">
+    <span class="k t" style="color:${tintOf(h)}">${esc(extOf(h.name, K.FILE))}</span>
+    <span class="n" dir="auto">${esc(h.name)}</span>
+    <span class="p2" title="${esc(placeOf(h.path))}">${esc(shortPlace(h.path))}</span>
+    <span class="m">${fmt(h.size)}${h.mtime ? ' · ' + day(h.mtime) : ''}</span></div>`;
 }
 function semRow(h, i) {
-  const where = h.chain.length ? pathOf(h.chain.slice(0, -1)) : h.path.slice(0, h.path.lastIndexOf('\\'));
+  const where = h.chain.length ? pathOf(h.chain.slice(0, -1)) : placeOf(h.path);
   return `<div class="row${selHit === h ? ' on' : ''}${cursor === i ? ' cur' : ''}" data-r="${i}">
     <span class="k" style="color:${tintOf(h)}">${h.pct}<small>%</small></span>
     <span class="n" dir="auto">${esc(h.name)}</span>
     ${h.snip ? `<span class="s" dir="auto">${esc(h.snip)}</span>` : ''}
-    <span class="p2" title="${esc(where)}">${esc(shortPath(where))}</span>
+    <span class="p2" title="${esc(where)}">${esc(h.chain.length ? shortPath(where) : shortPlace(h.path))}</span>
     ${h.copies || h.noisy ? `<span class="m">${h.copies ? `+${h.copies} identical cop${h.copies > 1 ? 'ies' : 'y'} elsewhere` : ''}${h.noisy ? '<span class="tag">copy / build</span>' : ''}</span>` : ''}</div>`;
 }
 function renderResults() {
@@ -648,6 +673,11 @@ function renderResults() {
   if (exact && exact.q === pq.text) {
     html += `<div class="sec"><span>IN FILES · ${num(exact.total)}${exact.total > exact.hits.length ? ` · top ${exact.hits.length}` : ''}</span><span class="secm">${exact.ms.toFixed(0)} ms</span></div>`;
     exact.hits.forEach(h => { html += add(h, exactRow); });
+  }
+  if (arcs && arcs.q === pq.text) {   // files inside zip / 7z / rar archives: a few, then the rest on request
+    html += `<div class="sec"><span>INSIDE ARCHIVES · ${num(arcs.hits.length)}${arcs.hits.length >= 60 ? '+' : ''}</span></div>`;
+    (arcsOpen ? arcs.hits : arcs.hits.slice(0, 4)).forEach(h => { html += add(h, arcRow); });
+    if (!arcsOpen && arcs.hits.length > 4) html += `<button type="button" class="more" data-arcmore>+${arcs.hits.length - 4} more inside archives</button>`;
   }
   if (apps.length) { html += '<div class="sec"><span>APPS</span></div>'; apps.forEach(a => { html += add({ app: a }, (x, i) => `<div class="row app${cursor === i ? ' cur' : ''}" data-r="${i}"><span class="k">${iconHtml(a)}</span><span class="n" dir="auto">${esc(a.name)}${a.pinned ? '<i class="pin"></i>' : ''}</span></div>`); }); }
   const rowFn = h => h.src === 'sem' ? semRow : nameRow;
@@ -700,6 +730,7 @@ $('rlist').addEventListener('click', e => {
   if (e.target.closest('[data-more]')) { moreSecond = !moreSecond; renderResults(); return; }
   const dp = e.target.closest('[data-dupes]');
   if (dp) { const h = rows[+dp.dataset.dupes]; if (openDupes.has(h)) openDupes.delete(h); else openDupes.add(h); renderResults(); return; }
+  if (e.target.closest('[data-arcmore]')) { arcsOpen = true; renderResults(); return; }
   const mf = e.target.closest('[data-folder]');
   if (mf) { openFolders.add(+mf.dataset.folder); renderResults(); return; }
   const r = e.target.closest('[data-r]'); if (!r) return;
@@ -719,7 +750,7 @@ function renderDetail() {
   const h = selHit, d = selInfo;
   const acts = isDir => `<div class="acts"><button class="pri" data-a="open_item">OPEN</button><button data-a="preview">PREVIEW</button><button data-a="reveal_item" title="Show it in its folder">FOLDER</button>${isDir ? '<button data-a="vscode_item" title="Open in VS Code">VS CODE</button>' : ''}<button data-a="ws" title="Add to a workspace">WORKSPACE</button><button data-a="copy" title="Copy the full path">COPY PATH</button></div>`;
   if (!h.node) {   // a document the map does not hold
-    el.innerHTML = `<div class="nm" dir="auto">${esc(h.name)}</div><div class="pa" dir="auto">${esc(h.path)}</div>
+    el.innerHTML = `<div class="nm" dir="auto">${esc(h.name)}</div><div class="pa" dir="auto">${esc(showPath(h.path))}</div>
       <dl><dt>SIZE</dt><dd>${fmt(h.size)}</dd><dt>CHANGED</dt><dd>${day(h.mtime)}</dd></dl>${acts(false)}`;
     return;
   }
@@ -760,12 +791,20 @@ async function openQuick(h) {
   if (qlOn && qlFor === h) return;
   qlOn = true; qlFor = h; const my = ++qlSeq;
   const path = hitPath(h), isDir = h.kind === K.DIR || h.kind === K.TOOL || h.kind === K.LINK;
-  const ext = isDir ? '' : (h.name.split('.').pop() || '').toLowerCase(), src = window.__TAURI__.core.convertFileSrc(path);
+  const ext = isDir ? '' : (h.name.split('.').pop() || '').toLowerCase();
+  let src = window.__TAURI__.core.convertFileSrc(path);
   const meta = isDir ? `${h.node ? itemsN(h.node.count) + ' · ' : ''}${fmt(h.size)}` : `${fmt(h.size)} · ${day(h.mtime)}`;
-  $('qlh').innerHTML = `<span class="k t" style="color:${tintOf(h)}">${esc(extOf(h.name, h.kind))}</span><div><b dir="auto">${esc(h.name)}</b><small dir="auto">${esc(path)} · ${meta}</small></div>
+  $('qlh').innerHTML = `<span class="k t" style="color:${tintOf(h)}">${esc(extOf(h.name, h.kind))}</span><div><b dir="auto">${esc(h.name)}</b><small dir="auto">${esc(showPath(path))} · ${meta}</small></div>
     <button type="button" data-ql="open_item">OPEN</button><button type="button" data-ql="reveal_item">FOLDER</button><button type="button" data-ql="close" aria-label="Close preview">×</button>`;
   const body = $('qlb'), put = html => { if (my === qlSeq) body.innerHTML = html; };
   $('ql').hidden = false;
+  // inside an archive: pictures, PDFs, video and sound are shown from a copy taken out of it
+  if (inArc(path) && (QL_IMG.includes(ext) || ext === 'pdf' || QL_VID.includes(ext) || QL_AUD.includes(ext))) {
+    put('<div class="qle">Taking it out of the archive…</div>');
+    try { src = window.__TAURI__.core.convertFileSrc(await invoke('inside_path', { path })); }
+    catch (e) { put(`<div class="qle">${esc(String(e))}</div>`); return; }
+    if (my !== qlSeq) return;
+  }
   if (isDir && h.node) {
     put('<div class="qle">Loading…</div>');
     try {
@@ -1026,7 +1065,7 @@ listen('others', e => document.body.classList.toggle('others', !!e.payload));
 listen('apps-changed', () => loadDock());
 $('win').onclick = toggleKiosk;
 $('exit').onclick = () => invoke('quit_app');
-$('gear').onclick = e => { e.stopPropagation(); const p = $('pop'); p.hidden = !p.hidden; $('gear').setAttribute('aria-expanded', String(!p.hidden)); if (!p.hidden) { refreshStatus(); loadTextInfo(); } };
+$('gear').onclick = e => { e.stopPropagation(); const p = $('pop'); p.hidden = !p.hidden; $('gear').setAttribute('aria-expanded', String(!p.hidden)); if (!p.hidden) { refreshStatus(); loadTextInfo(); loadArcInfo(); } };
 document.addEventListener('pointerdown', e => { if (!$('pop').hidden && !e.target.closest('#pop,#gear')) { $('pop').hidden = true; $('gear').setAttribute('aria-expanded', 'false'); } });
 $('auto').onclick = async () => {
   try { const on = await invoke('set_autostart', { on: !(st && st.autostart) }); if (st) st.autostart = on; refreshStatus(); toast(on ? 'Orbis will open when Windows starts' : 'Orbis no longer opens with Windows'); }
@@ -1662,6 +1701,14 @@ function renderTextPref() {
     : !on ? '' : t.running ? `<span>reading</span> ${num(t.done)} <span>of</span> ${num(t.of)} <span>new or changed documents</span>`
     : t.files ? `${num(t.files)} <span>documents read · numbers and codes are found inside them</span>` : '<span>starts reading your documents in a minute</span>';
 }
+let arcInfo = null;
+async function loadArcInfo() { try { arcInfo = await invoke('archive_status'); } catch { /* an older build */ } renderArcPref(); }
+function renderArcPref() {
+  const a = arcInfo, el = $('parcline'); if (!el) return;
+  el.innerHTML = !a ? '' : a.running && !a.files ? '<span>reading the archives on your drives…</span>'
+    : `${num(a.files)} <span>files inside</span> ${num(a.archives)} <span>archives (zip, 7z, rar) · found by name and by what they say${a.seven_zip ? '' : ' · install 7-Zip for every format and Arabic names'}</span>`;
+}
+listen('archives-ready', () => loadArcInfo());
 $('ptext').onclick = () => { if (textInfo && !textInfo.available) { openSetup(false); return; } setPrefs({ fulltext: !setting('fulltext', true) }).then(loadTextInfo); };
 $('psem').onclick = () => {
   const e = st && st.sem || {};

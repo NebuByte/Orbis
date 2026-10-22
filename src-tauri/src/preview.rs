@@ -16,6 +16,7 @@ pub struct Text {
 /// plain text and code: the first 300 KB, UTF-8 or UTF-16, Arabic code page as a fallback
 #[tauri::command]
 pub async fn preview_text(path: String) -> Result<Text, String> {
+    let path = crate::archives::resolve(&path)?.display().to_string(); // inside an archive: taken out first
     tauri::async_runtime::spawn_blocking(move || {
         let mut f = std::fs::File::open(&path).map_err(|e| e.to_string())?;
         let mut buf = Vec::new();
@@ -83,6 +84,7 @@ fn col(r: &str) -> usize {
 /// Word, Excel and PowerPoint (the modern formats): paragraphs, the first sheet, or slide texts
 #[tauri::command]
 pub async fn preview_office(path: String) -> Result<Office, String> {
+    let path = crate::archives::resolve(&path)?.display().to_string();
     tauri::async_runtime::spawn_blocking(move || {
         let ext = path.rsplit('.').next().unwrap_or("").to_lowercase();
         let f = std::fs::File::open(&path).map_err(|e| e.to_string())?;

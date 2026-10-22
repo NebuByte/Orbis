@@ -207,7 +207,13 @@ async function showFocus(f) {
   const isDir = f.kind === K.DIR || f.kind === K.TOOL || f.kind === K.LINK, ext = isDir ? '' : (f.name.split('.').pop() || '').toLowerCase();
   $('fH').textContent = isDir ? 'FOLDER' : (ext || 'file').toUpperCase();
   $('fmeta').innerHTML = `<b dir="auto">${esc(f.name)}</b><span dir="auto">${esc(f.path)} · ${isDir ? '' : fmt(f.size) + ' · '}${day(f.mtime)}</span>`;
-  const put = html => { if (my === focusSeq) $('fbody').innerHTML = html; }, src = convertFileSrc(f.path);
+  const put = html => { if (my === focusSeq) $('fbody').innerHTML = html; };
+  let src = convertFileSrc(f.path);
+  // inside an archive (<archive>|<path inside>): shown from a copy taken out of it
+  if (f.path.includes('|') && (QL_IMG.includes(ext) || ext === 'pdf' || QL_VID.includes(ext) || QL_AUD.includes(ext))) {
+    try { src = convertFileSrc(await invoke('inside_path', { path: f.path })); } catch { put('<div class="cempty">No preview for this one.</div>'); return; }
+    if (my !== focusSeq) return;
+  }
   if (isDir && f.id != null) {
     put('<div class="cempty">Loading…</div>');
     try { const items = await invoke('folder_items', { id: f.id }); put(items.length ? `<div class="qlf">${items.map(c => `<div><span class="k t">${esc(extOf(c.name, c.kind))}</span><span dir="auto">${esc(c.name)}</span><small>${c.kind === K.FILE ? fmt(c.size) : num(c.count) + (c.count === 1 ? ' item' : ' items')}</small></div>`).join('')}</div>` : '<div class="cempty">This folder is empty.</div>'); }

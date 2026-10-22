@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod apps;
+mod archives;
 mod audio;
 mod companion;
 mod env;
@@ -1078,6 +1079,10 @@ async fn describe(q: String, k: usize, app: AppHandle) -> Result<DescribeOut, St
             .map(|(h, id)| {
                 let (size, mtime, chain) = match (id, ix.as_ref()) {
                     (Some(i), Some(ix)) => (ix.size[i as usize], ix.mtime[i as usize], ix.chain(i)),
+                    _ if archives::split(&h.path).is_some() => {
+                        let info = archives::info(&h.path);
+                        (info.map_or(0, |i| i.0), info.map_or(0, |i| i.1), Vec::new())
+                    }
                     _ => {
                         let md = std::fs::metadata(&h.path).ok();
                         let mt = md.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as u32).unwrap_or(0);
@@ -1286,7 +1291,7 @@ async fn recycle_items(paths: Vec<String>, app: AppHandle) -> Result<RecycleOut,
 /// Drag results out of Orbis: a real Windows file drag, so they drop into Explorer, mail or chat apps.
 #[tauri::command]
 fn drag_out(paths: Vec<String>, window: WebviewWindow) -> Result<(), String> {
-    let files: Vec<PathBuf> = paths.iter().map(PathBuf::from).filter(|p| p.is_absolute() && p.exists()).collect();
+    let files: Vec<PathBuf> = paths.iter().filter_map(|p| archives::resolve(p).ok()).filter(|p| p.is_absolute() && p.exists()).collect();
     if files.is_empty() {
         return Err("Nothing to drag: the file is not there any more.".into());
     }
@@ -1353,6 +1358,7 @@ fn target(s: &Shared, id: Option<u32>, path: Option<String>) -> Result<String, S
         return Ok(ix.path(id));
     }
     match path {
+        Some(p) if archives::split(&p).is_some() => archives::resolve(&p).map(|f| f.display().to_string()),
         Some(p) if Path::new(&p).exists() => Ok(p),
         _ => Err("no such item".into()),
     }
@@ -1369,6 +1375,8 @@ fn open_item(id: Option<u32>, path: Option<String>, s: State<Shared>) -> Result<
 
 #[tauri::command]
 fn reveal_item(id: Option<u32>, path: Option<String>, s: State<Shared>) -> Result<(), String> {
+    // inside an archive: the archive itself is what there is to show
+    let path = path.map(|p| archives::split(&p).map_or(p.clone(), |(a, _)| a.to_string()));
     let p = target(&s, id, path)?;
     Command::new("explorer.exe").raw_arg(format!("/select,\"{p}\"")).spawn().map_err(|e| e.to_string())?;
     Ok(())
@@ -1622,6 +1630,7 @@ fn main() {
         .manage(watch::Live::default())
         .manage(voice::Voice::default())
         .manage(fulltext::FullText::default())
+        .manage(archives::Archives::default())
         .setup(move |app| {
             let h = app.handle().clone();
             *app.state::<Shared>().moves.write().unwrap() = load_moves();
@@ -1672,6 +1681,7 @@ fn main() {
             }
             companion::start(h.clone());
             fulltext::start(h.clone());
+            archives::start(h.clone());
             start_index(h, false);
             Ok(())
         })
@@ -1689,7 +1699,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             news::news, news::check_feed, news::open_link, preview::preview_text, preview::preview_office, folder_items, activity, reclaim_report, recycle_items, drag_out, answer,
             workspaces::workspaces, workspaces::save_workspace, workspaces::delete_workspace, workspaces::open_workspace, scope_options, check_folder, status, base_graph, search, describe, describe_warm, reindex_docs, details, open_item, reveal_item,
-            vscode_item, rebuild, apps_search, apps_top, app_icons, pin_app, run_command, set_autostart, launch_app, sys_stats, set_kiosk, set_theme, quit_app, system_profile, install_engine, update_settings, exit_saver, start_saver, sky_span, media::now_playing,
+            vscode_item, rebuild, apps_search, apps_top, app_icons, pin_app, run_command, set_autostart, launch_app, sys_stats, set_kiosk, set_theme, quit_app, system_profile, install_engine, update_settings, exit_saver, start_saver, sky_span, media::now_playing, archives::archive_search, archives::inside_path, archives::archive_status,
             voice::voice_status, voice::voice_hear, voice::voice_warm, voice::voice_install, companion::companion_type, companion::screens, companion::set_screens, companion::companion_off, fulltext::text_status, fulltext::exact_search, orbis_lock,
             win_minimize, win_toggle_maximize, win_hide
         ])

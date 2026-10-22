@@ -3,6 +3,7 @@ invoice number or a part code exactly (search by meaning can't: a number has no 
 
   orbis_text.py index <list>   read the documents in <list> (lines: mtime TAB size TAB path) that are
                                new or changed, forget the ones no longer listed; idle priority
+                               (a path <archive>|<path inside> is a document inside an archive)
 The text goes into an SQLite full-text index (FTS5) at %LOCALAPPDATA%\\Orbis\\semantic\\text.db, which
 Orbis searches directly. Everything stays on this PC.
 """
@@ -39,9 +40,76 @@ def _xml(z, names):
     return '\n'.join(out)
 
 
+def member_bytes(path: str) -> bytes:
+    """A file inside an archive (<archive>|<path inside>, as Orbis lists them): its bytes, taken out
+    with 7-Zip (ORBIS_7Z, set by Orbis when it is installed) or else Windows' own tar.exe."""
+    import subprocess
+    arc, inner = path.split('|', 1)
+    z = os.environ.get('ORBIS_7Z') or ''
+    cmd = [z, 'e', '-so', '-spd', '-p-', arc, inner.replace('/', '\\')] if z else ['tar.exe', '-xOf', arc, inner]
+    try:
+        return subprocess.run(cmd, capture_output=True, timeout=180, creationflags=0x08000000).stdout
+    except Exception:
+        return b''
+
+
+def via_temp(path: str, read):
+    """read(file) on a file inside an archive: taken out into a temporary file, read, deleted."""
+    import tempfile
+    data = member_bytes(path)
+    if not data or len(data) > MAX_BYTES:
+        return ''
+    fd, tmp = tempfile.mkstemp(suffix=os.path.splitext(path)[1])
+    try:
+        os.write(fd, data)
+        os.close(fd)
+        return read(tmp)
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+def unpack(arc: str, inners: list, dest: str):
+    """Take several files out of one archive at once, into dest: a solid 7z or rar is unpacked once
+    for all of them, not once per file. 7-Zip and tar.exe both keep names from climbing out of dest."""
+    import subprocess
+    z = os.environ.get('ORBIS_7Z') or ''
+    try:
+        if z:
+            lst = os.path.join(dest, '.orbis-list')
+            with open(lst, 'w', encoding='utf-8') as f:
+                f.write('\n'.join(i.replace('/', '\\') for i in inners))
+            subprocess.run([z, 'x', '-y', '-spd', '-p-', '-scsUTF-8', '-o' + dest, arc, '@' + lst],
+                           capture_output=True, timeout=1800, creationflags=0x08000000)
+            os.remove(lst)
+        else:
+            for k in range(0, len(inners), 40):            # tar.exe takes the names on its command line
+                subprocess.run(['tar.exe', '-xf', arc, '-C', dest] + inners[k:k + 40],
+                               capture_output=True, timeout=1800, creationflags=0x08000000)
+    except Exception:
+        pass
+
+
+def by_archive(items):
+    """items are (path, ...): ordinary paths first, then the files inside each archive, grouped, each
+    group as (archive, [(item, path inside)]) - so an archive is opened once for all its documents."""
+    plain, groups = [], {}
+    for it in items:
+        if '|' in it[0]:
+            arc, inner = it[0].split('|', 1)
+            groups.setdefault(arc, []).append((it, inner))
+        else:
+            plain.append(it)
+    return plain, [(arc, m[k:k + 200]) for arc, m in groups.items() for k in range(0, len(m), 200)]
+
+
 def text_of(path: str) -> str:
     """All the text of a document: every PDF page, every Excel cell (numbers too), Word and
     PowerPoint text; for old binary formats, the readable runs of text in the file."""
+    if '|' in path:
+        return via_temp(path, text_of)
     p, ext = Path(path), os.path.splitext(path)[1].lower()
     try:
         if p.stat().st_size > MAX_BYTES:
@@ -86,9 +154,9 @@ def _read(job):
     import logging, warnings
     logging.getLogger('pypdf').setLevel(logging.ERROR)     # damaged PDFs are read as far as they go, quietly
     warnings.filterwarnings('ignore')
-    path, mtime, size = job
+    path, mtime, size, real = job if len(job) == 4 else (*job, job[0])     # real: an unpacked copy, for a file inside an archive
     # no lone surrogates (broken characters some files carry): SQLite stores UTF-8 only
-    return path, mtime, size, text_of(path)[:LIMIT].encode('utf-8', 'ignore').decode('utf-8')
+    return path, mtime, size, text_of(real)[:LIMIT].encode('utf-8', 'ignore').decode('utf-8')
 
 
 def connect():
@@ -135,9 +203,20 @@ def index(listfile):
     status(running=True, done=0, of=len(todo), files=total, built=built)
     t0, done = time.time(), 0
     workers = max(1, min(6, (os.cpu_count() or 4) // 4))
+    import shutil, tempfile
+    plain, groups = by_archive(todo)
+    # ordinary documents in slices of 400; then each archive's documents, unpacked together
+    batches = [(None, plain[k:k + 400]) for k in range(0, len(plain), 400)] + [(arc, part) for arc, part in groups]
     with ProcessPoolExecutor(max_workers=workers) as ex:
-        for k in range(0, len(todo), 400):                 # in slices, so memory stays small
-            for fut in as_completed([ex.submit(_read, j) for j in todo[k:k + 400]]):
+        for arc, batch in batches:
+            dest = None
+            if arc:
+                dest = tempfile.mkdtemp(prefix='orbis-text-')
+                unpack(arc, [inner for _, inner in batch], dest)
+                jobs = [(*it, os.path.join(dest, inner.replace('/', os.sep))) for it, inner in batch]
+            else:
+                jobs = batch
+            for fut in as_completed([ex.submit(_read, j) for j in jobs]):
                 try:
                     path, mtime, size, text = fut.result()
                 except Exception:
@@ -155,6 +234,8 @@ def index(listfile):
                 except (sqlite3.Error, ValueError, UnicodeError):
                     pass
                 done += 1
+            if dest:
+                shutil.rmtree(dest, ignore_errors=True)
             db.commit()
             total = db.execute('select count(*) from files').fetchone()[0]
             status(running=True, done=done, of=len(todo), files=total, built=built)
