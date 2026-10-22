@@ -58,6 +58,16 @@ Orbis lists the archives in the background with [7-Zip](https://www.7-zip.org) w
 format, names in any language), or else with Windows' own `tar.exe`. Software packages (driver packs,
 installers' payloads, zipped code projects) are remembered as archives only, without their thousands of parts.
 
+### Faces in photos
+
+Turn on **Faces in photos** in the settings (a ~40 MB download) and Orbis looks at the photos in your folders
+in the background: it finds the faces and groups the same person together. In **People** you name a group once
+("That's me" for yourself; the same name on two groups joins them) and that person's new photos join by
+themselves. Then search `photos of me`, a name, or `me and Sara`, and their photos come up as pictures. Faces
+are found with [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) and told apart
+with [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) (OpenCV's models, MIT
+and Apache-2.0); side views and blurred faces are skipped. Off until you turn it on, and nothing leaves the PC.
+
 ### Space to preview
 
 Move to a result with the arrows and press Space: pictures, PDFs, video, text and code, Word, Excel

@@ -72,6 +72,9 @@
     <button type="button" class="tgl" id="ptext" aria-pressed="false">Exact text in documents</button>
     <div class="pline" id="ptextline"></div>
     <div class="pline" id="parcline"></div>
+    <button type="button" class="tgl" id="pfaces" aria-pressed="false">Faces in photos</button>
+    <div class="pline" id="pfacesline"></div>
+    <button type="button" class="go" id="ppeople" hidden>People</button>
     <button type="button" class="go" id="pscope">What Orbis searches</button>
     <button type="button" class="go" id="preclaim">Reclaim space</button>
   </details>
@@ -119,6 +122,7 @@
     <dt>&gt; lock</dt><dd>Windows commands and workspaces</dd>
     <dt>type: changed: in: big:</dt><dd>filters, alone or with words</dd>
     <dt>1071835 · "words"</dt><dd>found inside your documents too</dd>
+    <dt>photos of me · Ahmed</dt><dd>photos by who is in them (People, in the settings)</dd>
     <dt>F11</dt><dd>full screen or a window</dd>
     <dt>Shift+F11</dt><dd>which screens Orbis uses</dd>
     <dt>Ctrl+K</dt><dd>jump to the search box</dd>
@@ -129,6 +133,7 @@
   </dl>
   <div class="acts2"><button type="button" class="pri" data-keysx>CLOSE</button></div>
 </div></div>
+<div class="wiz" id="peopled" hidden role="dialog" aria-modal="true" aria-labelledby="pplT"><div class="wizbox peoplebox" id="peoplebox"></div></div>
 <div class="wiz" id="screens" hidden role="dialog" aria-modal="true" aria-labelledby="scrT"><div class="wizbox" id="screensbox"></div></div>
 <div class="wiz" id="scope" hidden role="dialog" aria-modal="true" aria-labelledby="scT"><div class="wizbox" id="scopebox"></div></div>
 <div class="overlay" id="overlay" hidden><div><b id="ovT">Mapping your drives</b><span id="ovS">Starting…</span></div></div>

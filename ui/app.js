@@ -448,7 +448,7 @@ function diffPath(p, ref) {
   const mid = a.slice(Math.max(1, i - 1), i + 2), endAt = Math.max(1, i - 1) + mid.length;
   return [a[0], i > 2 ? '…' : null, ...mid, endAt < a.length - 1 ? '…' : null, endAt < a.length ? a[a.length - 1] : null].filter(Boolean).join(' › ');
 }
-let openDupes = new Set(), openFolders = new Set(), arcs = null, arcsOpen = false;
+let openDupes = new Set(), openFolders = new Set(), arcs = null, arcsOpen = false, photos = null;
 function makeSemHit(h) {
   const chain = h.chain.map(g => addNode(g, false)), node = chain.length ? chain[chain.length - 1] : null;
   return { src: 'sem', node, chain, name: node ? node.name : fileName(h.path), path: h.path, kind: K.FILE, size: h.size, mtime: h.mtime, score: h.score, pct: pct(h.score), snip: h.snip, noisy: h.noisy, folder: chain.length > 1 ? chain[chain.length - 2] : null };
@@ -486,14 +486,17 @@ let exact = null;
 async function runSearch(q, filters = null) {
   const my = ++seq;
   let r, a;
-  let ex = null, ar = [];
-  try { [r, a, ex, ar] = await Promise.all([invoke('search', { q, limit: 300, filters }), q && !filters ? invoke('apps_search', { q }) : Promise.resolve([]),
+  let ex = null, ar = [], ph = [];
+  const who = q && !filters ? peopleQuery(q) : null;
+  try { [r, a, ex, ar, ph] = await Promise.all([invoke('search', { q, limit: 300, filters }), q && !filters ? invoke('apps_search', { q }) : Promise.resolve([]),
     q && exactWanted(q) ? invoke('exact_search', { q, limit: 60 }).catch(() => null) : null,
-    q && !filters ? invoke('archive_search', { q, limit: 60 }).catch(() => []) : []]); }
+    q && !filters ? invoke('archive_search', { q, limit: 60 }).catch(() => []) : [],
+    who ? invoke('photos_of', { names: who.names, me: who.me, limit: 120 }).catch(() => []) : []]); }
   catch (e) { toast(String(e)); return; }
   if (my !== seq) return;                       // a newer keystroke already won
   exact = ex && ex.hits.length ? { ...ex, q, hits: ex.hits.map(h => ({ ...h, kind: K.FILE, exact: true })) } : null;
   arcs = ar && ar.length ? { q, hits: ar.map(h => ({ ...h, src: 'arc', kind: K.FILE })) } : null; arcsOpen = false;
+  photos = who && ph.length ? { q, who, hits: ph.map(p => ({ src: 'photo', path: p.path, name: fileName(p.path), kind: K.FILE, size: p.size, mtime: p.mtime })) } : null;
   dropExtras(semHits);
   apps = a; total = r.total; nameMs = r.ms;
   if (apps.length) ensureIcons(apps).then(() => { if (my === seq) renderResults(); });
@@ -502,7 +505,8 @@ async function runSearch(q, filters = null) {
   sel = null; selInfo = null; hl = null; cursor = 0; moreSecond = false;
   decideLead(); renderAll(); showLit();
   clearTimeout(semDeb);
-  if (semOn && q.trim().length >= 3 && !codeOnly(q)) semDeb = setTimeout(() => runDescribe(q, my, filters), 260);   // a number has no meaning to match
+  // a number has no meaning to match, and nor does a person's name (their photos are the answer)
+  if (semOn && q.trim().length >= 3 && !codeOnly(q) && !who) semDeb = setTimeout(() => runDescribe(q, my, filters), 260);
 }
 async function runDescribe(q, my, filters = null) {
   setSem('busy');
@@ -626,6 +630,10 @@ function exactRow(h, i) {
     <span class="s ex" dir="auto">${snip}</span>
     <span class="p2" title="${esc(where)}">${esc(shortPlace(h.path))} · ${day(h.mtime)}</span></div>`;
 }
+// a photo of someone: the picture itself
+function photoTile(h, i) {
+  return `<button type="button" class="ptile${selHit === h ? ' on' : ''}${cursor === i ? ' cur' : ''}" data-r="${i}" title="${esc(h.name)} · ${day(h.mtime)}"><img src="${window.__TAURI__.core.convertFileSrc(h.path)}" alt="" loading="lazy" decoding="async"></button>`;
+}
 // a file inside an archive, found by its name
 function arcRow(h, i) {
   return `<div class="row${selHit === h ? ' on' : ''}${cursor === i ? ' cur' : ''}" data-r="${i}">
@@ -670,6 +678,12 @@ function renderResults() {
   $('rmeta').textContent = lead === 'sem' ? `${semMs.toFixed(0)} ms on NPU` : `${num(total)} · ${nameMs.toFixed(0)} ms`;
   let html = (pq.chips.length ? `<div class="fchips">${pq.chips.map(c => `<span>${esc(c)}</span>`).join('')}</div>` : '') + answerCard();
   const add = (h, fn) => { const i = rows.length; rows.push(h); return fn(h, i); };
+  if (photos && photos.q === pq.text) {   // "photos of me", "Ahmed": the photos they are in, newest first
+    const who = [...photos.who.names, ...(photos.who.me ? ['you'] : [])].join(' & ');
+    html += `<div class="sec"><span>PHOTOS OF ${esc(who.toUpperCase())} · ${num(photos.hits.length)}${photos.hits.length >= 120 ? '+' : ''}</span></div><div class="pgrid">`;
+    photos.hits.forEach(h => { html += add(h, photoTile); });
+    html += '</div>';
+  }
   if (exact && exact.q === pq.text) {
     html += `<div class="sec"><span>IN FILES · ${num(exact.total)}${exact.total > exact.hits.length ? ` · top ${exact.hits.length}` : ''}</span><span class="secm">${exact.ms.toFixed(0)} ms</span></div>`;
     exact.hits.forEach(h => { html += add(h, exactRow); });
@@ -1065,7 +1079,7 @@ listen('others', e => document.body.classList.toggle('others', !!e.payload));
 listen('apps-changed', () => loadDock());
 $('win').onclick = toggleKiosk;
 $('exit').onclick = () => invoke('quit_app');
-$('gear').onclick = e => { e.stopPropagation(); const p = $('pop'); p.hidden = !p.hidden; $('gear').setAttribute('aria-expanded', String(!p.hidden)); if (!p.hidden) { refreshStatus(); loadTextInfo(); loadArcInfo(); } };
+$('gear').onclick = e => { e.stopPropagation(); const p = $('pop'); p.hidden = !p.hidden; $('gear').setAttribute('aria-expanded', String(!p.hidden)); if (!p.hidden) { refreshStatus(); loadTextInfo(); loadArcInfo(); loadFaceInfo(); } };
 document.addEventListener('pointerdown', e => { if (!$('pop').hidden && !e.target.closest('#pop,#gear')) { $('pop').hidden = true; $('gear').setAttribute('aria-expanded', 'false'); } });
 $('auto').onclick = async () => {
   try { const on = await invoke('set_autostart', { on: !(st && st.autostart) }); if (st) st.autostart = on; refreshStatus(); toast(on ? 'Orbis will open when Windows starts' : 'Orbis no longer opens with Windows'); }
@@ -1100,7 +1114,7 @@ $('clr').onclick = () => { resetAll(); $('q').focus(); };
 // screen and the screen saver keep their keys.
 addEventListener('keydown', e => {
   const q = $('q'), t = document.activeElement;
-  if (saverOn || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || t === q || q.disabled || !$('wiz').hidden || !$('scope').hidden || !$('reclaim').hidden || !$('wsd').hidden || !$('screens').hidden || !$('keysd').hidden) return;
+  if (saverOn || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || t === q || q.disabled || !$('wiz').hidden || !$('scope').hidden || !$('reclaim').hidden || !$('wsd').hidden || !$('screens').hidden || !$('keysd').hidden || !$('peopled').hidden) return;
   if (t && (t.isContentEditable || /^(TEXTAREA|SELECT)$/.test(t.tagName) || (t.tagName === 'INPUT' && !/^(checkbox|radio|button|submit)$/.test(t.type)))) return;
   if (e.key.length === 1 || e.key === 'Backspace') {
     e.preventDefault();
@@ -1701,6 +1715,103 @@ function renderTextPref() {
     : !on ? '' : t.running ? `<span>reading</span> ${num(t.done)} <span>of</span> ${num(t.of)} <span>new or changed documents</span>`
     : t.files ? `${num(t.files)} <span>documents read · numbers and codes are found inside them</span>` : '<span>starts reading your documents in a minute</span>';
 }
+// ---------------------------------------------------------------- faces: who is in your photos
+// Off until turned on (a ~40 MB download); found and kept on this PC only. The People panel names the
+// groups of faces once; then a person's name - "photos of me", "Ahmed", "me and Sara" - finds their photos.
+let faceInfo = null, faceProg = null, faceNames = [];
+async function loadFaceInfo() { try { faceInfo = await invoke('face_status'); } catch { /* an older build */ } renderFacePref(); }
+async function loadFaceNames() { try { faceNames = await invoke('face_names'); } catch { faceNames = []; } }
+function renderFacePref() {
+  const on = setting('faces', false), f = faceInfo || {}, el = $('pfacesline'); if (!el) return;
+  $('pfaces').setAttribute('aria-pressed', String(on && !!f.available));
+  $('pfaces').textContent = 'Faces in photos' + (faceProg ? ' · installing…' : '');
+  $('ppeople').hidden = !(on && f.available);
+  el.innerHTML = faceProg ? `<span>${esc(faceProg.msg)}</span><div class="wbar"><i style="width:${faceProg.pct}%"></i></div>`
+    : !on ? '<span>Who is in your photos: name each person once, then search “photos of me”. Stays on this PC.</span>'
+    : !f.available ? '<span>Needs a small download (about 40 MB).</span>'
+    : f.running ? `<span>looking at</span> ${num(f.done)} <span>of</span> ${num(f.of)} <span>new photos</span>`
+    : `${num(f.faces)} <span>faces in</span> ${num(f.photos)} <span>photos ·</span> ${num(f.people)} <span>${f.people === 1 ? 'person' : 'people'} named</span>`;
+}
+$('pfaces').onclick = async () => {
+  const on = !setting('faces', false);
+  await setPrefs({ faces: on });
+  if (on && !(faceInfo && faceInfo.available)) {
+    faceProg = { pct: 2, msg: 'Starting…' }; renderFacePref();
+    try { await invoke('face_setup'); } catch (e) { faceProg = null; toast(String(e)); }
+  }
+  loadFaceInfo();
+};
+listen('faces-progress', e => { const p = e.payload; faceProg = p.pct >= 100 || p.error ? null : { pct: p.pct, msg: p.msg }; if (p.error) toast(p.msg); loadFaceInfo(); });
+listen('faces-changed', () => { loadFaceInfo(); loadFaceNames(); if (!$('peopled').hidden) renderPeople(); });
+// "photos of me", "Ahmed", "me and Sara", "صور احمد": names Orbis knows, and nothing else, make a search for photos
+const PEOPLE_FILL = /^(photos?|pictures?|pics?|images?|of|with|and|&|the|صور|صورة|مع|و)$/;
+const ME_WORDS = /^(me|myself|انا|صوري)$/;
+const foldAr = s => s.toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+function peopleQuery(q) {
+  if (!faceNames.length || !setting('faces', false)) return null;
+  const words = foldAr(q).split(/[\s,]+/).filter(Boolean), names = [];
+  const known = faceNames.map(([n, isMe]) => [foldAr(n).split(/\s+/), n, isMe]).sort((a, b) => b[0].length - a[0].length);
+  let me = false;
+  for (let i = 0; i < words.length;) {
+    const hit = known.find(([w]) => w.every((x, k) => words[i + k] === x));
+    if (hit) { if (hit[2]) me = true; else names.push(hit[1]); i += hit[0].length; continue; }
+    if (ME_WORDS.test(words[i]) || (words[i] === 'my' && /^(photos?|pictures?|pics)$/.test(words[i + 1] || ''))) { me = true; i++; continue; }
+    if (PEOPLE_FILL.test(words[i])) { i++; continue; }
+    return null;                                  // a word that is no one's name: an ordinary search
+  }
+  if (me && !faceNames.some(([, m]) => m)) me = false;   // "me" needs someone marked as you
+  return names.length || me ? { names, me } : null;
+}
+function openPeople() { $('pop').hidden = true; $('gear').setAttribute('aria-expanded', 'false'); $('peopled').hidden = false; renderPeople(); }
+async function renderPeople() {
+  const box = $('peoplebox'); let r;
+  try { r = await invoke('face_people'); } catch (e) { box.innerHTML = `<h1 id="pplT">PEOPLE</h1><p class="wsub">${esc(String(e))}</p>`; return; }
+  const img = p => `<img src="${window.__TAURI__.core.convertFileSrc(p)}" alt="" loading="lazy">`;
+  const f = faceInfo || {};
+  box.innerHTML = `<h1 id="pplT">PEOPLE</h1>
+    <p class="wsub">The faces in your photos, grouped by person. Name a group once (the same name on two groups joins them); that person's new photos join by themselves. Then search “photos of me”, a name, or “me and …”. Click a face that is someone else to take it out. Everything stays on this PC.${f.running ? ` Still looking at photos: ${num(f.done)} of ${num(f.of)}.` : ''}</p>
+    ${r.people.length ? `<div class="pplsec">NAMED · ${r.people.length}</div><div class="pplgrid">${r.people.map(p => `<div class="pplcard named">
+      <div class="pplf">${p.faces.slice(0, 4).map(img).join('')}</div>
+      <b dir="auto" data-pnamebox="${p.id}">${esc(p.name)}${p.me ? ' <small>· you</small>' : ''}</b><span>${num(p.photos)} photo${p.photos === 1 ? '' : 's'}</span>
+      <div class="pplacts"><button type="button" data-pfind="${esc(p.me ? 'me' : p.name)}">PHOTOS</button><button type="button" data-prename="${p.id}" data-old="${esc(p.name)}">RENAME</button></div></div>`).join('')}</div>` : ''}
+    <div class="pplsec">WHO IS THIS? · ${r.groups.length}</div>
+    ${r.groups.length ? `<div class="pplgrid">${r.groups.map(g => `<div class="pplcard">
+      <div class="pplf">${g.faces.slice(0, 4).map(([fid, p]) => `<button type="button" class="pface" data-face="${fid}" title="Not this person: take this face out">${img(p)}</button>`).join('')}</div>
+      <span>${num(g.photos)} photos</span>
+      <input data-gname="${g.id}" placeholder="Name, then Enter" spellcheck="false" autocomplete="off" dir="auto">
+      <div class="pplacts"><button type="button" data-gme="${g.id}">THAT'S ME</button><button type="button" data-ghide="${g.id}" title="Not someone to name (a stranger, a poster, a stock photo): out of this list">HIDE</button></div></div>`).join('')}</div>`
+      : `<p class="wsub">${f.running ? 'Faces appear here as the photos are looked at.' : 'No faces are waiting for a name.'}</p>`}
+    <div class="acts2"><button type="button" class="pri" data-pplx>CLOSE</button></div>`;
+}
+$('ppeople').onclick = openPeople;
+$('peopled').addEventListener('click', async e => {
+  if (e.target === $('peopled') || e.target.closest('[data-pplx]')) { $('peopled').hidden = true; $('q').focus(); return; }
+  const t = e.target.closest('[data-gme],[data-ghide],[data-face],[data-pfind],[data-prename]'); if (!t) return;
+  if (t.dataset.pfind) { $('peopled').hidden = true; const q = $('q'); q.value = t.dataset.pfind === 'me' ? 'photos of me' : t.dataset.pfind; q.dispatchEvent(new Event('input', { bubbles: true })); q.focus(); return; }
+  if (t.dataset.prename) {   // the name becomes a box to type the new one ("" forgets them)
+    const b = $('peoplebox').querySelector(`[data-pnamebox="${t.dataset.prename}"]`);
+    b.outerHTML = `<input data-pname="${t.dataset.prename}" value="${esc(t.dataset.old)}" dir="auto" spellcheck="false">`;
+    const inp = $('peoplebox').querySelector(`[data-pname="${t.dataset.prename}"]`); inp.focus(); inp.select(); return;
+  }
+  try {
+    if (t.dataset.gme) { await invoke('name_group', { group: +t.dataset.gme, name: '', me: true }); toast('Got it: that is you'); }
+    else if (t.dataset.ghide) await invoke('hide_group', { group: +t.dataset.ghide });
+    else if (t.dataset.face) await invoke('not_this_face', { face: +t.dataset.face });
+  } catch (err) { toast(String(err)); }
+  loadFaceNames(); loadFaceInfo(); renderPeople();
+});
+$('peopled').addEventListener('keydown', async e => {
+  if (e.key === 'Escape') { e.stopPropagation(); $('peopled').hidden = true; $('q').focus(); return; }
+  const inp = e.target.closest('[data-gname],[data-pname]'); if (!inp || e.key !== 'Enter') return;
+  e.preventDefault();
+  try {
+    if (inp.dataset.gname) { if (!inp.value.trim()) return; await invoke('name_group', { group: +inp.dataset.gname, name: inp.value, me: false }); toast(`Named ${inp.value.trim()}`); }
+    else await invoke('rename_person', { person: +inp.dataset.pname, name: inp.value });
+  } catch (err) { toast(String(err)); }
+  loadFaceNames(); loadFaceInfo(); renderPeople();
+});
+loadFaceNames();
+
 let arcInfo = null;
 async function loadArcInfo() { try { arcInfo = await invoke('archive_status'); } catch { /* an older build */ } renderArcPref(); }
 function renderArcPref() {

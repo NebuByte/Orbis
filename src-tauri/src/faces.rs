@@ -1,0 +1,405 @@
+//! Faces in your photos: who is in them, so "photos of me", "Ahmed" or "me and Sara" finds them.
+//! - Finding and telling faces apart is done by orbis_faces.py (next to the search engine) with OpenCV's
+//!   YuNet and SFace models, in the background at idle priority, for new and changed photos only.
+//! - Faces of the same person are grouped; you give a group its name in the People panel (or "That's
+//!   me"), and that person's new photos join them by themselves.
+//! - Everything stays on this PC: %LOCALAPPDATA%\Orbis\faces (faces.db and a small picture per face).
+//!   Off until you turn it on.
+
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+use std::io::{BufRead, BufReader};
+use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager};
+
+const SCRIPT: &str = include_str!("../../semantic/orbis_faces.py");
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const IDLE_PRIORITY_CLASS: u32 = 0x0000_0040;
+/// photo kinds looked at (HEIC needs a decoder Windows does not lend to Python)
+const PHOTO_EXT: &[&str] = &["jpg", "jpeg", "png", "webp", "bmp"];
+/// smaller files are icons, stickers and thumbnails
+const MIN_BYTES: u64 = 40 * 1024;
+const REFRESH_SECS: i64 = 20 * 3600;
+
+fn data() -> PathBuf {
+    crate::data_dir().join("faces")
+}
+fn db_path() -> PathBuf {
+    data().join("faces.db")
+}
+fn script() -> PathBuf {
+    let p = crate::sem::engine_dir().join("orbis_faces.py");
+    if std::fs::read_to_string(&p).map(|t| t != SCRIPT).unwrap_or(true) && crate::sem::engine_dir().exists() {
+        let _ = std::fs::write(&p, SCRIPT);
+    }
+    p
+}
+/// the engine, OpenCV's two face models next to it (orbis_faces.py setup puts them there)
+pub fn available() -> bool {
+    let m = crate::sem::engine_dir().join("faces");
+    crate::sem::Sem::available() && m.join("face_detection_yunet_2023mar.onnx").exists() && m.join("face_recognition_sface_2021dec.onnx").exists()
+}
+fn connect() -> rusqlite::Result<Connection> {
+    let db = Connection::open(db_path())?;
+    db.busy_timeout(Duration::from_secs(30))?; // the scan saves after every photo; a moment's wait at most
+    Ok(db)
+}
+
+#[derive(Default)]
+pub struct Faces {
+    running: AtomicBool,
+    installing: AtomicBool,
+}
+
+#[derive(Serialize, serde::Deserialize, Default, Clone)]
+pub struct FaceStatus {
+    #[serde(default)]
+    pub running: bool,
+    #[serde(default)]
+    pub done: u64,
+    #[serde(default)]
+    pub of: u64,
+    #[serde(default)]
+    pub photos: u64,
+    #[serde(default)]
+    pub faces: u64,
+    #[serde(default)]
+    pub people: u64,
+    #[serde(default)]
+    pub built: i64,
+    #[serde(default)]
+    pub available: bool,
+    #[serde(default)]
+    pub installing: bool,
+}
+fn status_file() -> FaceStatus {
+    std::fs::read_to_string(data().join("status.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+#[tauri::command]
+pub fn face_status(app: AppHandle) -> FaceStatus {
+    let f = app.state::<Faces>();
+    let mut s = status_file();
+    s.available = available();
+    s.installing = f.installing.load(Ordering::SeqCst);
+    s.running = f.running.load(Ordering::SeqCst);
+    s
+}
+
+/// Install what faces need (OpenCV and its two models, ~40 MB), with progress ("faces-progress"),
+/// then look at the photos.
+#[tauri::command]
+pub fn face_setup(app: AppHandle) -> Result<(), String> {
+    if !crate::sem::Sem::available() {
+        return Err("Install search by meaning first: faces use the same engine.".into());
+    }
+    let f = app.state::<Faces>();
+    if f.installing.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    std::thread::spawn(move || {
+        let r = (|| -> Result<(), String> {
+            let mut child = Command::new(crate::sem::python())
+                .arg("-u")
+                .arg(script())
+                .arg("setup")
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            let out = BufReader::new(child.stdout.take().ok_or("no output")?);
+            for line in out.lines().map_while(Result::ok) {
+                if let Some(rest) = line.strip_prefix("STEP ") {
+                    let (pct, msg) = rest.split_once(' ').unwrap_or((rest, ""));
+                    let _ = app.emit("faces-progress", serde_json::json!({ "pct": pct.parse::<u32>().unwrap_or(0), "msg": msg }));
+                } else if let Some(e) = line.strip_prefix("ERROR ") {
+                    return Err(e.to_string());
+                }
+            }
+            let _ = child.wait();
+            available().then_some(()).ok_or_else(|| "The face models did not arrive (no internet?).".to_string())
+        })();
+        app.state::<Faces>().installing.store(false, Ordering::SeqCst);
+        match r {
+            Ok(()) => {
+                let _ = app.emit("faces-progress", serde_json::json!({ "pct": 100, "msg": "Ready" }));
+                refresh(&app, true);
+            }
+            Err(e) => {
+                let _ = app.emit("faces-progress", serde_json::json!({ "pct": 0, "msg": e, "error": true }));
+            }
+        }
+    });
+    Ok(())
+}
+
+/// The photos in your folders (the same ones search by meaning reads, and Pictures), new and changed
+/// ones looked at in the background. force: even if the last look was less than a day ago.
+pub fn refresh(app: &AppHandle, force: bool) {
+    let s = crate::settings_of(app);
+    if !s.faces || !available() {
+        return;
+    }
+    let st = status_file();
+    if !force && st.built > 0 && crate::now() - st.built < REFRESH_SECS {
+        return;
+    }
+    let f = app.state::<Faces>();
+    if f.running.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let r = (|| -> Result<(), String> {
+            let mut roots: Vec<String> = crate::doc_roots(&s).into_iter().map(|r| r.to_lowercase().trim_end_matches('\\').to_string() + "\\").collect();
+            if let Some(p) = dirs::picture_dir() {
+                roots.push(p.display().to_string().to_lowercase() + "\\");
+            }
+            let list = {
+                let shared = app.state::<crate::Shared>();
+                let ix = shared.idx.read().unwrap().clone().ok_or("no index yet")?;
+                let mut out = String::new();
+                for i in 0..ix.len() {
+                    if ix.kind[i] != crate::index::K_FILE || ix.size[i] < MIN_BYTES || ix.is_noise(i) {
+                        continue;
+                    }
+                    let name = ix.name(i);
+                    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+                    if !PHOTO_EXT.contains(&ext.as_str()) {
+                        continue;
+                    }
+                    let path = ix.path(i as u32);
+                    let low = path.to_lowercase();
+                    if !roots.iter().any(|r| low.starts_with(r)) || path.contains('\t') || path.contains('\n') {
+                        continue;
+                    }
+                    out.push_str(&format!("{}\t{}\t{}\n", ix.mtime[i], ix.size[i], path));
+                }
+                out
+            };
+            std::fs::create_dir_all(data()).map_err(|e| e.to_string())?;
+            let lf = data().join("photos.list");
+            std::fs::write(&lf, list).map_err(|e| e.to_string())?;
+            let mut child = Command::new(crate::sem::python())
+                .arg("-u")
+                .arg(script())
+                .arg("scan")
+                .arg(&lf)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW | IDLE_PRIORITY_CLASS)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            let _ = child.wait();
+            Ok(())
+        })();
+        if let Err(e) = r {
+            eprintln!("faces: {e}");
+        }
+        app.state::<Faces>().running.store(false, Ordering::SeqCst);
+        let _ = app.emit("faces-changed", ());
+    });
+}
+
+/// After start: once the file index is there, look at what is new; then look again every few hours.
+pub fn start(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(150));
+        if app.state::<crate::Shared>().idx.read().unwrap().is_some() {
+            refresh(&app, false);
+            std::thread::sleep(Duration::from_secs(4 * 3600));
+        }
+    });
+}
+
+// ---------------------------------------------------------------- the People panel
+
+#[derive(Serialize)]
+pub struct Person {
+    id: i64,
+    name: String,
+    me: bool,
+    photos: i64,
+    /// small pictures of this person's faces (paths)
+    faces: Vec<String>,
+}
+#[derive(Serialize)]
+pub struct Group {
+    id: i64,
+    photos: i64,
+    /// [face id, picture path]
+    faces: Vec<(i64, String)>,
+}
+#[derive(Serialize)]
+pub struct People {
+    people: Vec<Person>,
+    groups: Vec<Group>,
+}
+fn thumb(face: i64) -> String {
+    data().join("thumbs").join(format!("{face}.jpg")).display().to_string()
+}
+
+/// The people you named, and the groups of faces still waiting for a name (most photos first).
+#[tauri::command]
+pub async fn face_people() -> Result<People, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        if !db_path().exists() {
+            return Ok(People { people: Vec::new(), groups: Vec::new() });
+        }
+        let db = connect().map_err(|e| e.to_string())?;
+        let faces_of = |sql: &str, id: i64, n: usize| -> Vec<i64> {
+            db.prepare_cached(sql).and_then(|mut s| s.query_map([id], |r| r.get::<_, i64>(0)).map(|r| r.flatten().take(n).collect())).unwrap_or_default()
+        };
+        let mut people = Vec::new();
+        let mut st = db
+            .prepare("select p.id, p.name, p.me, (select count(distinct f.photo) from faces f join grps g on g.id = f.grp where g.person = p.id) from people p order by p.me desc, 4 desc")
+            .map_err(|e| e.to_string())?;
+        for (id, name, me, photos) in st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?))).map_err(|e| e.to_string())?.flatten() {
+            let faces = faces_of("select f.id from faces f join grps g on g.id = f.grp where g.person = ?1 order by f.score desc limit 6", id, 6).into_iter().map(thumb).collect();
+            people.push(Person { id, name, me: me != 0, photos, faces });
+        }
+        let mut groups = Vec::new();
+        let mut st = db
+            .prepare("select g.id, count(distinct f.photo) n from grps g join faces f on f.grp = g.id where g.person is null and g.hidden = 0 group by g.id having n >= 2 order by n desc limit 80")
+            .map_err(|e| e.to_string())?;
+        for (id, photos) in st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).map_err(|e| e.to_string())?.flatten() {
+            let faces = faces_of("select id from faces where grp = ?1 order by score desc limit 6", id, 6).into_iter().map(|f| (f, thumb(f))).collect();
+            groups.push(Group { id, photos, faces });
+        }
+        Ok(People { people, groups })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Look again at which unnamed groups are plainly someone already named (after a name was given).
+fn regroup(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let _ = Command::new(crate::sem::python()).arg("-u").arg(script()).arg("group").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW).status();
+        let _ = app.emit("faces-changed", ());
+    });
+}
+
+/// Give a group of faces a name ("" takes it away); me: this is you.
+#[tauri::command]
+pub fn name_group(group: i64, name: String, me: bool, app: AppHandle) -> Result<(), String> {
+    let db = connect().map_err(|e| e.to_string())?;
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() && !me {
+        db.execute("update grps set person = null where id = ?1", [group]).map_err(|e| e.to_string())?;
+    } else {
+        let name = if name.is_empty() { "Me".to_string() } else { name };
+        let pid: i64 = match db.query_row("select id from people where lower(name) = lower(?1)", [&name], |r| r.get(0)).optional().map_err(|e| e.to_string())? {
+            Some(p) => p,
+            None => {
+                db.execute("insert into people(name, me) values(?1, 0)", [&name]).map_err(|e| e.to_string())?;
+                db.last_insert_rowid()
+            }
+        };
+        if me {
+            db.execute_batch("update people set me = 0").map_err(|e| e.to_string())?;
+            db.execute("update people set me = 1 where id = ?1", [pid]).map_err(|e| e.to_string())?;
+        }
+        db.execute("update grps set person = ?1 where id = ?2", params![pid, group]).map_err(|e| e.to_string())?;
+    }
+    regroup(&app);
+    Ok(())
+}
+
+/// A group that is not a person to name (a poster, a statue, strangers): out of the panel.
+#[tauri::command]
+pub fn hide_group(group: i64) -> Result<(), String> {
+    connect().and_then(|db| db.execute("update grps set hidden = 1 where id = ?1", [group])).map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// One face that is not this person: it goes back to being on its own.
+#[tauri::command]
+pub fn not_this_face(face: i64) -> Result<(), String> {
+    let db = connect().map_err(|e| e.to_string())?;
+    db.execute("insert into grps(person, hidden) values(null, 0)", []).map_err(|e| e.to_string())?;
+    let g = db.last_insert_rowid();
+    db.execute("update faces set grp = ?1 where id = ?2", params![g, face]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Rename a person ("" forgets them: their groups wait for a name again).
+#[tauri::command]
+pub fn rename_person(person: i64, name: String) -> Result<(), String> {
+    let db = connect().map_err(|e| e.to_string())?;
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() {
+        db.execute("update grps set person = null where person = ?1", [person]).map_err(|e| e.to_string())?;
+        db.execute("delete from people where id = ?1", [person]).map_err(|e| e.to_string())?;
+    } else {
+        db.execute("update people set name = ?1 where id = ?2", params![name, person]).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- searching
+
+#[derive(Serialize)]
+pub struct Photo {
+    path: String,
+    mtime: u32,
+    size: u64,
+    w: u32,
+    h: u32,
+}
+
+/// Names Orbis knows (to tell "Ahmed" the person from a word in a file name); me marks you.
+#[tauri::command]
+pub fn face_names() -> Vec<(String, bool)> {
+    let Ok(db) = connect() else { return Vec::new() };
+    let Ok(mut st) = db.prepare("select name, me from people") else { return Vec::new() };
+    st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? != 0))).map(|r| r.flatten().collect()).unwrap_or_default()
+}
+
+/// Photos with all of these people in them (me: you as well), newest first.
+#[tauri::command]
+pub async fn photos_of(names: Vec<String>, me: bool, limit: usize) -> Result<Vec<Photo>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = connect().map_err(|e| e.to_string())?;
+        let mut ids: Vec<i64> = Vec::new();
+        for n in &names {
+            if let Some(id) = db.query_row("select id from people where lower(name) = lower(?1)", [n], |r| r.get(0)).optional().map_err(|e| e.to_string())? {
+                ids.push(id);
+            }
+        }
+        if me {
+            if let Some(id) = db.query_row("select id from people where me = 1", [], |r| r.get(0)).optional().map_err(|e| e.to_string())? {
+                ids.push(id);
+            }
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let list = ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "select p.path, p.mtime, p.size, p.w, p.h from photos p join faces f on f.photo = p.id join grps g on g.id = f.grp
+             where g.person in ({list}) group by p.id having count(distinct g.person) = {} order by p.mtime desc limit ?1",
+            ids.len()
+        );
+        let mut st = db.prepare(&sql).map_err(|e| e.to_string())?;
+        let out = st
+            .query_map([limit.clamp(1, 500) as i64], |r| {
+                Ok(Photo { path: r.get(0)?, mtime: r.get::<_, i64>(1)? as u32, size: r.get::<_, i64>(2)? as u64, w: r.get::<_, i64>(3)? as u32, h: r.get::<_, i64>(4)? as u32 })
+            })
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .filter(|p| std::path::Path::new(&p.path).exists())
+            .collect();
+        Ok(out)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}

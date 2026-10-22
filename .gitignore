@@ -6,6 +6,7 @@ src-tauri/gen/
 semantic/.venv/
 semantic/model/
 semantic/whisper/
+semantic/faces/
 semantic/__pycache__/
 __pycache__/
 

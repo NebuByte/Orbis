@@ -9,6 +9,7 @@ mod archives;
 mod audio;
 mod companion;
 mod env;
+mod faces;
 mod fulltext;
 mod index;
 mod media;
@@ -119,6 +120,9 @@ struct Settings {
     /// exact text inside documents (serial numbers, invoice numbers, codes): read by the engine, searched here
     #[serde(default = "yes")]
     fulltext: bool,
+    /// faces in your photos (who is in them): off until turned on; everything stays on this PC
+    #[serde(default)]
+    faces: bool,
     /// other screens with Orbis's panels in full screen, per set of connected screens: the key lists the
     /// screens connected ("x,y,w,h;..."), the value the other screens turned on (see companion.rs)
     #[serde(default)]
@@ -1183,6 +1187,9 @@ fn update_settings(patch: serde_json::Value, app: AppHandle) -> Result<Settings,
     if after.fulltext && !before.fulltext {
         fulltext::refresh(&app, false);
     }
+    if after.faces && (!before.faces || after.doc_roots != before.doc_roots) {
+        faces::refresh(&app, true);
+    }
     if after.screens != before.screens {
         nudge_companion(&app);
     }
@@ -1631,6 +1638,7 @@ fn main() {
         .manage(voice::Voice::default())
         .manage(fulltext::FullText::default())
         .manage(archives::Archives::default())
+        .manage(faces::Faces::default())
         .setup(move |app| {
             let h = app.handle().clone();
             *app.state::<Shared>().moves.write().unwrap() = load_moves();
@@ -1682,6 +1690,7 @@ fn main() {
             companion::start(h.clone());
             fulltext::start(h.clone());
             archives::start(h.clone());
+            faces::start(h.clone());
             start_index(h, false);
             Ok(())
         })
@@ -1700,6 +1709,7 @@ fn main() {
             news::news, news::check_feed, news::open_link, preview::preview_text, preview::preview_office, folder_items, activity, reclaim_report, recycle_items, drag_out, answer,
             workspaces::workspaces, workspaces::save_workspace, workspaces::delete_workspace, workspaces::open_workspace, scope_options, check_folder, status, base_graph, search, describe, describe_warm, reindex_docs, details, open_item, reveal_item,
             vscode_item, rebuild, apps_search, apps_top, app_icons, pin_app, run_command, set_autostart, launch_app, sys_stats, set_kiosk, set_theme, quit_app, system_profile, install_engine, update_settings, exit_saver, start_saver, sky_span, media::now_playing, archives::archive_search, archives::inside_path, archives::archive_status,
+            faces::face_status, faces::face_setup, faces::face_people, faces::name_group, faces::hide_group, faces::not_this_face, faces::rename_person, faces::face_names, faces::photos_of,
             voice::voice_status, voice::voice_hear, voice::voice_warm, voice::voice_install, companion::companion_type, companion::screens, companion::set_screens, companion::companion_off, fulltext::text_status, fulltext::exact_search, orbis_lock,
             win_minimize, win_toggle_maximize, win_hide
         ])
