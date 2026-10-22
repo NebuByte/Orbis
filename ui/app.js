@@ -2626,11 +2626,14 @@ listen('orbis-lock', e => { lockMode = !!e.payload; document.body.classList.togg
 addEventListener('blur', () => { if (saverOn && lockMode && performance.now() - saverT0 > 700) endSaver(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && saverOn && lockMode) endSaver(); });
 listen('saver', e => setSaver(!!e.payload));
-addEventListener('keydown', e => { if (saverOn) { e.preventDefault(); e.stopPropagation(); endSaver(); } }, true);
-addEventListener('pointerdown', e => { if (saverOn) { e.preventDefault(); e.stopPropagation(); endSaver(); } }, true);
-addEventListener('wheel', () => { if (saverOn) endSaver(); }, { capture: true, passive: true });
+// a part of the screen saver you can use (marked data-svkeep) takes its keys, clicks and wheel without
+// ending it; saverHolds: parts that want the mouse free to reach them (moving it then ends nothing)
+const saverHolds = [], svKeep = e => !!(e.target && e.target.closest && e.target.closest('[data-svkeep]'));
+addEventListener('keydown', e => { if (saverOn && !svKeep(e)) { e.preventDefault(); e.stopPropagation(); endSaver(); } }, true);
+addEventListener('pointerdown', e => { if (saverOn && !svKeep(e)) { e.preventDefault(); e.stopPropagation(); endSaver(); } }, true);
+addEventListener('wheel', e => { if (saverOn && !svKeep(e)) endSaver(); }, { capture: true, passive: true });
 addEventListener('pointermove', e => {
-  if (!saverOn || performance.now() - saverT0 < 1500) return;
+  if (!saverOn || performance.now() - saverT0 < 1500 || saverHolds.some(f => f())) return;
   if (!saverPt) { saverPt = [e.screenX, e.screenY]; return; }
   if (Math.hypot(e.screenX - saverPt[0], e.screenY - saverPt[1]) > 12) endSaver();   // not the odd twitch
 }, true);

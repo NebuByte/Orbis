@@ -373,8 +373,11 @@ function drawViz(now) {
 }
 const endSaver = () => { if (saverOn && performance.now() - saverT0 > 1500) invoke('exit_saver'); };
 ['keydown', 'pointerdown', 'wheel'].forEach(ev => addEventListener(ev, endSaver, true));
+// saverHolds: while one says so (the main screen has something to reach with the mouse), moving it here
+// ends nothing either
+const saverHolds = [];
 addEventListener('pointermove', e => {
-  if (!saverOn) return;
+  if (!saverOn || saverHolds.some(f => f())) return;
   if (!saverPt) { saverPt = [e.screenX, e.screenY]; return; }
   if (Math.hypot(e.screenX - saverPt[0], e.screenY - saverPt[1]) > 12) endSaver();
 }, true);
