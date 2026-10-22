@@ -491,12 +491,12 @@ async function runSearch(q, filters = null) {
   try { [r, a, ex, ar, ph] = await Promise.all([invoke('search', { q, limit: 300, filters }), q && !filters ? invoke('apps_search', { q }) : Promise.resolve([]),
     q && exactWanted(q) ? invoke('exact_search', { q, limit: 60 }).catch(() => null) : null,
     q && !filters ? invoke('archive_search', { q, limit: 60 }).catch(() => []) : [],
-    who ? invoke('photos_of', { names: who.names, me: who.me, limit: 120 }).catch(() => []) : []]); }
+    who ? photoSets(who).catch(() => []) : []]); }
   catch (e) { toast(String(e)); return; }
   if (my !== seq) return;                       // a newer keystroke already won
   exact = ex && ex.hits.length ? { ...ex, q, hits: ex.hits.map(h => ({ ...h, kind: K.FILE, exact: true })) } : null;
   arcs = ar && ar.length ? { q, hits: ar.map(h => ({ ...h, src: 'arc', kind: K.FILE })) } : null; arcsOpen = false;
-  photos = who && (ph.length || who.unknown.length) ? { q, who, hits: ph.map(p => ({ src: 'photo', path: p.path, name: fileName(p.path), kind: K.FILE, size: p.size, mtime: p.mtime })) } : null;
+  photos = who && (ph.length || who.unknown.length) ? { q, who, sets: ph.map(s => ({ people: s.people, hits: s.hits.map(p => ({ src: 'photo', path: p.path, name: fileName(p.path), kind: K.FILE, size: p.size, mtime: p.mtime })) })) } : null;
   dropExtras(semHits);
   apps = a; total = r.total; nameMs = r.ms;
   if (apps.length) ensureIcons(apps).then(() => { if (my === seq) renderResults(); });
@@ -678,13 +678,18 @@ function renderResults() {
   $('rmeta').textContent = lead === 'sem' ? `${semMs.toFixed(0)} ms on NPU` : `${num(total)} · ${nameMs.toFixed(0)} ms`;
   let html = (pq.chips.length ? `<div class="fchips">${pq.chips.map(c => `<span>${esc(c)}</span>`).join('')}</div>` : '') + answerCard();
   const add = (h, fn) => { const i = rows.length; rows.push(h); return fn(h, i); };
-  if (photos && photos.q === pq.text) {   // "photos of me", "Ahmed": the photos they are in, newest first
-    const who = [...photos.who.names, ...(photos.who.me ? ['you'] : [])].join(' & ');
-    html += `<div class="sec"><span>PHOTOS OF ${esc(who.toUpperCase())} · ${num(photos.hits.length)}${photos.hits.length >= 120 ? '+' : ''}</span></div>`;
+  if (photos && photos.q === pq.text) {   // "photos of me", "Sam": the photos they are in, newest first -
+    // one set per person who fits, each headed by their faces (two people can share a name)
+    const person = id => faceNames.find(f => f[0] === id) || [id, '?', false, ''];
+    const label = ids => ids.map(id => person(id)[2] ? 'YOU' : person(id)[1].toUpperCase()).join(' & ');
+    const face = id => person(id)[3] ? `<img src="${window.__TAURI__.core.convertFileSrc(person(id)[3])}" alt="">` : '';
+    if (!photos.sets.length) html += '<div class="sec"><span>PHOTOS</span></div>';
     if (photos.who.unknown.length) html += `<div class="phint">Orbis doesn't know <b dir="auto">${esc(photos.who.unknown.join(' '))}</b> from your photos yet. <button type="button" data-people>Name them in People ›</button></div>`;
-    html += '<div class="pgrid">';
-    photos.hits.forEach(h => { html += add(h, photoTile); });
-    html += '</div>';
+    for (const s of photos.sets) {
+      html += `<div class="sec"><span><i class="psecf">${s.people.map(face).join('')}</i>PHOTOS OF ${esc(label(s.people))} · ${num(s.hits.length)}${s.hits.length >= 120 ? '+' : ''}</span></div><div class="pgrid">`;
+      s.hits.forEach(h => { html += add(h, photoTile); });
+      html += '</div>';
+    }
   }
   if (exact && exact.q === pq.text) {
     html += `<div class="sec"><span>IN FILES · ${num(exact.total)}${exact.total > exact.hits.length ? ` · top ${exact.hits.length}` : ''}</span><span class="secm">${exact.ms.toFixed(0)} ms</span></div>`;
@@ -1764,22 +1769,39 @@ function nearly(a, b) {          // the same, or one letter added, dropped or ch
   }
   return d + (a.length - i) + (b.length - j) <= 1;
 }
+// -> { slots: [{ ids }], unknown: [...] }: each name typed becomes a slot of the people it can be - a whole
+// name ("sam carter") the one person, a first name ("sam") everyone who has it
 function peopleQuery(q) {
   if (!faceNames.length || !setting('faces', false)) return null;
-  const words = foldAr(q).split(/[\s,]+/).filter(Boolean), names = [], unknown = [];
-  const known = faceNames.map(([n, isMe]) => [foldAr(n).split(/\s+/), n, isMe]).sort((a, b) => b[0].length - a[0].length);
-  let me = false, asking = false;
+  const words = foldAr(q).split(/[\s,]+/).filter(Boolean), slots = [], unknown = [];
+  const known = faceNames.map(([id, n, isMe]) => ({ id, me: isMe, w: foldAr(n).split(/\s+/) }));
+  const meP = known.find(k => k.me);
+  let asking = false, meAsked = false;
   for (let i = 0; i < words.length;) {
-    const hit = known.find(([w]) => w.every((x, k) => words[i + k] && nearly(words[i + k], x)));
-    if (hit) { if (hit[2]) me = true; else names.push(hit[1]); i += hit[0].length; continue; }
-    if (ME_WORDS.test(words[i]) || (words[i] === 'my' && /^(photos?|pictures?|pics)$/.test(words[i + 1] || ''))) { me = true; asking = true; i++; continue; }
+    let len = 0, ids = [];
+    for (const k of known) {             // a whole name, the longest that fits
+      if (k.w.length >= len && k.w.every((x, j) => words[i + j] && nearly(words[i + j], x))) {
+        if (k.w.length > len) { len = k.w.length; ids = []; }
+        ids.push(k.id);
+      }
+    }
+    if (!len) { ids = known.filter(k => nearly(words[i], k.w[0])).map(k => k.id); len = ids.length ? 1 : 0; }   // a first name
+    if (len) { slots.push({ ids }); i += len; continue; }
+    if (ME_WORDS.test(words[i]) || (words[i] === 'my' && /^(photos?|pictures?|pics)$/.test(words[i + 1] || ''))) { meAsked = true; asking = true; i++; continue; }
     if (PEOPLE_FILL.test(words[i])) { asking = asking || ASKING.test(words[i]); i++; continue; }
     unknown.push(words[i]); i++;
   }
-  const meKnown = faceNames.some(([, m]) => m);
-  if (!names.length && !(me && meKnown)) return null;          // no one Orbis knows: an ordinary search
+  if (meAsked && meP && !slots.some(s => s.ids.length === 1 && s.ids[0] === meP.id)) slots.unshift({ ids: [meP.id] });
+  if (!slots.length) return null;                               // no one Orbis knows: an ordinary search
   if (unknown.length && !asking) return null;                   // "ahmed invoice": a file search with a name in it
-  return { names, me: me && meKnown, unknown };
+  return { slots, unknown };
+}
+// every way to read it - one person from each slot - and the photos each has (the empty ones left out)
+async function photoSets(who) {
+  let combos = [[]];
+  for (const s of who.slots) combos = combos.flatMap(c => s.ids.filter(id => !c.includes(id)).map(id => [...c, id])).slice(0, 8);
+  const sets = await Promise.all(combos.map(ids => invoke('photos_of', { people: ids, limit: 120 }).then(hits => ({ people: ids, hits })).catch(() => ({ people: ids, hits: [] }))));
+  return sets.filter(s => s.hits.length);
 }
 function openPeople() { $('pop').hidden = true; $('gear').setAttribute('aria-expanded', 'false'); $('peopled').hidden = false; renderPeople(); }
 async function renderPeople() {
@@ -1788,13 +1810,13 @@ async function renderPeople() {
   const img = p => `<img src="${window.__TAURI__.core.convertFileSrc(p)}" alt="" loading="lazy">`;
   const f = faceInfo || {};
   box.innerHTML = `<h1 id="pplT">PEOPLE</h1>
-    <p class="wsub">The faces in your photos, grouped by person. Name a group once (the same name on two groups joins them); that person's new photos join by themselves. Then search “photos of me”, a name, or “me and …”. Click a face that is someone else to take it out. Everything stays on this PC.${f.running ? ` Still looking at photos: ${num(f.done)} of ${num(f.of)}.` : ''}</p>
+    <p class="wsub">The faces in your photos, grouped by person. Name a group once; that person's new photos join by themselves. A name already in use asks whether it is the same person (two people can share a name). Then search “photos of me”, a first or full name, or “me and …”. Click a face that is someone else to take it out. Everything stays on this PC.${f.running ? ` Still looking at photos: ${num(f.done)} of ${num(f.of)}.` : ''}</p>
     ${r.people.length ? `<div class="pplsec">NAMED · ${r.people.length}</div><div class="pplgrid">${r.people.map(p => `<div class="pplcard named">
       <div class="pplf">${p.faces.slice(0, 4).map(img).join('')}</div>
       <b dir="auto" data-pnamebox="${p.id}">${esc(p.name)}${p.me ? ' <small>· you</small>' : ''}</b><span>${num(p.photos)} photo${p.photos === 1 ? '' : 's'}</span>
-      <div class="pplacts"><button type="button" data-pfind="${esc(p.me ? 'me' : p.name)}">PHOTOS</button><button type="button" data-prename="${p.id}" data-old="${esc(p.name)}">RENAME</button></div></div>`).join('')}</div>` : ''}
+      <div class="pplacts"><button type="button" data-pfind="${esc(p.me ? 'me' : p.name)}" data-pid="${p.id}">PHOTOS</button><button type="button" data-prename="${p.id}" data-old="${esc(p.name)}">RENAME</button></div></div>`).join('')}</div>` : ''}
     ${(() => {   // the people in photos with you first: the ones you are likeliest to name
-      const card = g => `<div class="pplcard">
+      const card = g => `<div class="pplcard" data-gcard="${g.id}">
       <div class="pplf">${g.faces.slice(0, 4).map(([fid, p]) => `<button type="button" class="pface" data-face="${fid}" title="Not this person: take this face out">${img(p)}</button>`).join('')}</div>
       <span>${num(g.photos)} photo${g.photos === 1 ? '' : 's'}${g.with_me ? ` · with you in ${num(g.with_me)}` : ''}</span>
       <input data-gname="${g.id}" placeholder="Name, then Enter" spellcheck="false" autocomplete="off" dir="auto">
@@ -1809,7 +1831,7 @@ async function renderPeople() {
 $('ppeople').onclick = openPeople;
 $('peopled').addEventListener('click', async e => {
   if (e.target === $('peopled') || e.target.closest('[data-pplx]')) { $('peopled').hidden = true; $('q').focus(); return; }
-  const t = e.target.closest('[data-gme],[data-ghide],[data-face],[data-pfind],[data-prename]'); if (!t) return;
+  const t = e.target.closest('[data-gme],[data-ghide],[data-face],[data-pfind],[data-prename],[data-gsame],[data-gnew]'); if (!t) return;
   if (t.dataset.pfind) { $('peopled').hidden = true; const q = $('q'); q.value = t.dataset.pfind === 'me' ? 'photos of me' : t.dataset.pfind; q.dispatchEvent(new Event('input', { bubbles: true })); q.focus(); return; }
   if (t.dataset.prename) {   // the name becomes a box to type the new one ("" forgets them)
     const b = $('peoplebox').querySelector(`[data-pnamebox="${t.dataset.prename}"]`);
@@ -1817,7 +1839,9 @@ $('peopled').addEventListener('click', async e => {
     const inp = $('peoplebox').querySelector(`[data-pname="${t.dataset.prename}"]`); inp.focus(); inp.select(); return;
   }
   try {
-    if (t.dataset.gme) { await invoke('name_group', { group: +t.dataset.gme, name: '', me: true }); toast('Got it: that is you'); }
+    if (t.dataset.gme) { await invoke('name_group', { group: +t.dataset.gme, name: '', me: true, person: null, fresh: false }); toast('Got it: that is you'); }
+    else if (t.dataset.gsame) { await invoke('name_group', { group: +t.dataset.gsame, name: '', me: false, person: +t.dataset.pid, fresh: false }); toast('Joined'); }
+    else if (t.dataset.gnew) { await invoke('name_group', { group: +t.dataset.gnew, name: t.dataset.name, me: false, person: null, fresh: true }); toast(`Named ${t.dataset.name}`); }
     else if (t.dataset.ghide) await invoke('hide_group', { group: +t.dataset.ghide });
     else if (t.dataset.face) await invoke('not_this_face', { face: +t.dataset.face });
   } catch (err) { toast(String(err)); }
@@ -1828,7 +1852,18 @@ $('peopled').addEventListener('keydown', async e => {
   const inp = e.target.closest('[data-gname],[data-pname]'); if (!inp || e.key !== 'Enter') return;
   e.preventDefault();
   try {
-    if (inp.dataset.gname) { if (!inp.value.trim()) return; await invoke('name_group', { group: +inp.dataset.gname, name: inp.value, me: false }); toast(`Named ${inp.value.trim()}`); }
+    if (inp.dataset.gname) {
+      const name = inp.value.trim(); if (!name) return;
+      const r = await invoke('name_group', { group: +inp.dataset.gname, name, me: false, person: null, fresh: false });
+      if (!r.done) {   // the name is someone's already: the same person, or another one?
+        const img = p => `<img src="${window.__TAURI__.core.convertFileSrc(p)}" alt="">`, g = inp.dataset.gname;
+        $('peoplebox').querySelector(`[data-gcard="${g}"]`).insertAdjacentHTML('beforeend', `<div class="pchoose"><span>There is already ${r.choose.length > 1 ? r.choose.length + ' people called' : ''} <b dir="auto">${esc(name)}</b>. The same person?</span>
+          ${r.choose.map(c => `<button type="button" data-gsame="${g}" data-pid="${c.id}">${c.faces.slice(0, 2).map(img).join('')}<b dir="auto">${esc(c.name)}</b><small>${num(c.photos)} photos</small></button>`).join('')}
+          <button type="button" class="pnew" data-gnew="${g}" data-name="${esc(name)}">ANOTHER PERSON</button></div>`);
+        return;
+      }
+      toast(`Named ${name}`);
+    }
     else await invoke('rename_person', { person: +inp.dataset.pname, name: inp.value });
   } catch (err) { toast(String(err)); }
   loadFaceNames(); loadFaceInfo(); renderPeople();

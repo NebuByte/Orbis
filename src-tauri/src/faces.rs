@@ -3,6 +3,8 @@
 //!   YuNet and SFace models, in the background at idle priority, for new and changed photos only.
 //! - Faces of the same person are grouped; you give a group its name in the People panel (or "That's
 //!   me"), and that person's new photos join them by themselves.
+//! - A person is who the faces are, not the name: two people can be called Sam. A name already in use
+//!   asks whether it is the same person; searching a first name finds everyone with it, each on their own.
 //! - Everything stays on this PC: %LOCALAPPDATA%\Orbis\faces (faces.db and a small picture per face).
 //!   Off until you turn it on.
 
@@ -46,6 +48,14 @@ pub fn available() -> bool {
 fn connect() -> rusqlite::Result<Connection> {
     let db = Connection::open(db_path())?;
     db.busy_timeout(Duration::from_secs(30))?; // the scan saves after every photo; a moment's wait at most
+    // the first version kept names unique; two people can share one
+    let sql: Option<String> = db.query_row("select sql from sqlite_master where name = 'people'", [], |r| r.get(0)).optional()?;
+    if sql.is_some_and(|s| s.to_lowercase().contains("unique")) {
+        db.execute_batch(
+            "begin; create table people2(id integer primary key, name text, me integer default 0);
+             insert into people2 select id, name, me from people; drop table people; alter table people2 rename to people; commit;",
+        )?;
+    }
     Ok(db)
 }
 
@@ -296,30 +306,64 @@ fn regroup(app: &AppHandle) {
     });
 }
 
-/// Give a group of faces a name ("" takes it away); me: this is you.
+#[derive(Serialize)]
+pub struct Someone {
+    id: i64,
+    name: String,
+    photos: i64,
+    faces: Vec<String>,
+}
+/// What naming did: done, or (the name is already someone's) the people it could be, to choose from.
+#[derive(Serialize)]
+pub struct Naming {
+    done: bool,
+    choose: Vec<Someone>,
+}
+fn someone(db: &Connection, id: i64, name: String) -> Someone {
+    let photos = db.query_row("select count(distinct f.photo) from faces f join grps g on g.id = f.grp where g.person = ?1", [id], |r| r.get(0)).unwrap_or(0);
+    let faces = db
+        .prepare("select f.id from faces f join grps g on g.id = f.grp where g.person = ?1 order by f.score desc limit 3")
+        .and_then(|mut s| s.query_map([id], |r| r.get::<_, i64>(0)).map(|r| r.flatten().map(thumb).collect()))
+        .unwrap_or_default();
+    Someone { id, name, photos, faces }
+}
+
+/// Give a group of faces a person:
+/// - person: this one (the answer to "the same person?");
+/// - me: you ("That's me"), joining you if you are named already;
+/// - name: a new person by that name - unless someone has it already and `fresh` is not set: then the
+///   answer lists them, to ask whether it is one of them;
+/// - neither: the group waits for a name again.
 #[tauri::command]
-pub fn name_group(group: i64, name: String, me: bool, app: AppHandle) -> Result<(), String> {
+pub fn name_group(group: i64, name: String, me: bool, person: Option<i64>, fresh: bool, app: AppHandle) -> Result<Naming, String> {
     let db = connect().map_err(|e| e.to_string())?;
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    if name.is_empty() && !me {
-        db.execute("update grps set person = null where id = ?1", [group]).map_err(|e| e.to_string())?;
-    } else {
-        let name = if name.is_empty() { "Me".to_string() } else { name };
-        let pid: i64 = match db.query_row("select id from people where lower(name) = lower(?1)", [&name], |r| r.get(0)).optional().map_err(|e| e.to_string())? {
-            Some(p) => p,
+    let pid = if let Some(p) = person {
+        Some(p)
+    } else if me {
+        match db.query_row("select id from people where me = 1", [], |r| r.get::<_, i64>(0)).optional().map_err(|e| e.to_string())? {
+            Some(p) => Some(p),
             None => {
-                db.execute("insert into people(name, me) values(?1, 0)", [&name]).map_err(|e| e.to_string())?;
-                db.last_insert_rowid()
+                db.execute("insert into people(name, me) values(?1, 1)", [if name.is_empty() { "Me" } else { &name }]).map_err(|e| e.to_string())?;
+                Some(db.last_insert_rowid())
             }
-        };
-        if me {
-            db.execute_batch("update people set me = 0").map_err(|e| e.to_string())?;
-            db.execute("update people set me = 1 where id = ?1", [pid]).map_err(|e| e.to_string())?;
         }
-        db.execute("update grps set person = ?1 where id = ?2", params![pid, group]).map_err(|e| e.to_string())?;
-    }
+    } else if name.is_empty() {
+        None
+    } else {
+        let same: Vec<(i64, String)> = db
+            .prepare("select id, name from people where lower(name) = lower(?1)")
+            .and_then(|mut s| s.query_map([&name], |r| Ok((r.get(0)?, r.get(1)?))).map(|r| r.flatten().collect()))
+            .map_err(|e| e.to_string())?;
+        if !same.is_empty() && !fresh {
+            return Ok(Naming { done: false, choose: same.into_iter().map(|(id, n)| someone(&db, id, n)).collect() });
+        }
+        db.execute("insert into people(name, me) values(?1, 0)", [&name]).map_err(|e| e.to_string())?;
+        Some(db.last_insert_rowid())
+    };
+    db.execute("update grps set person = ?1 where id = ?2", params![pid, group]).map_err(|e| e.to_string())?;
     regroup(&app);
-    Ok(())
+    Ok(Naming { done: true, choose: Vec::new() })
 }
 
 /// A group that is not a person to name (a poster, a statue, strangers): out of the panel.
@@ -363,30 +407,27 @@ pub struct Photo {
     h: u32,
 }
 
-/// Names Orbis knows (to tell "Ahmed" the person from a word in a file name); me marks you.
+/// The people Orbis knows (to tell "Ahmed" the person from a word in a file name): id, name, is you, and
+/// a small picture of their face (two can share a name; the face tells them apart).
 #[tauri::command]
-pub fn face_names() -> Vec<(String, bool)> {
+pub fn face_names() -> Vec<(i64, String, bool, String)> {
     let Ok(db) = connect() else { return Vec::new() };
-    let Ok(mut st) = db.prepare("select name, me from people") else { return Vec::new() };
-    st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? != 0))).map(|r| r.flatten().collect()).unwrap_or_default()
+    let Ok(mut st) = db.prepare(
+        "select p.id, p.name, p.me, (select f.id from faces f join grps g on g.id = f.grp where g.person = p.id order by f.score desc limit 1) from people p",
+    ) else {
+        return Vec::new();
+    };
+    st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)? != 0, r.get::<_, Option<i64>>(3)?.map(thumb).unwrap_or_default())))
+        .map(|r| r.flatten().collect())
+        .unwrap_or_default()
 }
 
-/// Photos with all of these people in them (me: you as well), newest first.
+/// Photos with all of these people in them, newest first.
 #[tauri::command]
-pub async fn photos_of(names: Vec<String>, me: bool, limit: usize) -> Result<Vec<Photo>, String> {
+pub async fn photos_of(people: Vec<i64>, limit: usize) -> Result<Vec<Photo>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let db = connect().map_err(|e| e.to_string())?;
-        let mut ids: Vec<i64> = Vec::new();
-        for n in &names {
-            if let Some(id) = db.query_row("select id from people where lower(name) = lower(?1)", [n], |r| r.get(0)).optional().map_err(|e| e.to_string())? {
-                ids.push(id);
-            }
-        }
-        if me {
-            if let Some(id) = db.query_row("select id from people where me = 1", [], |r| r.get(0)).optional().map_err(|e| e.to_string())? {
-                ids.push(id);
-            }
-        }
+        let mut ids = people;
         ids.sort_unstable();
         ids.dedup();
         if ids.is_empty() {

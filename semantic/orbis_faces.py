@@ -123,7 +123,7 @@ def connect():
         create table if not exists faces(id integer primary key, photo integer, x real, y real, w real, h real, score real, emb blob, grp integer);
         create index if not exists faces_photo on faces(photo);
         create index if not exists faces_grp on faces(grp);
-        create table if not exists people(id integer primary key, name text unique, me integer default 0);
+        create table if not exists people(id integer primary key, name text, me integer default 0);   -- a name can be two people's
         create table if not exists grps(id integer primary key, person integer, hidden integer default 0);
     ''')
     return db
