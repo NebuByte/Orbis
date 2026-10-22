@@ -5,6 +5,7 @@
 //!   me"), and that person's new photos join them by themselves.
 //! - A person is who the faces are, not the name: two people can be called Sam. A name already in use
 //!   asks whether it is the same person; searching a first name finds everyone with it, each on their own.
+//!   A person can have other names too (Samuel, سام, Abu Sami): any of them finds them.
 //! - Everything stays on this PC: %LOCALAPPDATA%\Orbis\faces (faces.db and a small picture per face).
 //!   Off until you turn it on.
 
@@ -50,11 +51,16 @@ fn connect() -> rusqlite::Result<Connection> {
     db.busy_timeout(Duration::from_secs(30))?; // the scan saves after every photo; a moment's wait at most
     // the first version kept names unique; two people can share one
     let sql: Option<String> = db.query_row("select sql from sqlite_master where name = 'people'", [], |r| r.get(0)).optional()?;
-    if sql.is_some_and(|s| s.to_lowercase().contains("unique")) {
+    if sql.as_deref().is_some_and(|s| s.to_lowercase().contains("unique")) {
         db.execute_batch(
             "begin; create table people2(id integer primary key, name text, me integer default 0);
              insert into people2 select id, name, me from people; drop table people; alter table people2 rename to people; commit;",
         )?;
+    }
+    // other names came later
+    let has_aliases = db.prepare("select aliases from people limit 0").is_ok();
+    if sql.is_some() && !has_aliases {
+        db.execute_batch("alter table people add column aliases text default ''")?;
     }
     Ok(db)
 }
@@ -238,6 +244,11 @@ pub struct Person {
     photos: i64,
     /// small pictures of this person's faces (paths)
     faces: Vec<String>,
+    /// their other names (Samuel, سام, Abu Sami)
+    aliases: Vec<String>,
+}
+fn alias_list(s: &str) -> Vec<String> {
+    s.split([',', '،', ';', '\n']).map(|a| a.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|a| !a.is_empty()).collect()
 }
 #[derive(Serialize)]
 pub struct Group {
@@ -271,11 +282,12 @@ pub async fn face_people() -> Result<People, String> {
         };
         let mut people = Vec::new();
         let mut st = db
-            .prepare("select p.id, p.name, p.me, (select count(distinct f.photo) from faces f join grps g on g.id = f.grp where g.person = p.id) from people p order by p.me desc, 4 desc")
+            .prepare("select p.id, p.name, p.me, (select count(distinct f.photo) from faces f join grps g on g.id = f.grp where g.person = p.id), coalesce(p.aliases, '') from people p order by p.me desc, 4 desc")
             .map_err(|e| e.to_string())?;
-        for (id, name, me, photos) in st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?))).map_err(|e| e.to_string())?.flatten() {
+        let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?))).map_err(|e| e.to_string())?;
+        for (id, name, me, photos, aliases) in rows.flatten() {
             let faces = faces_of("select f.id from faces f join grps g on g.id = f.grp where g.person = ?1 order by f.score desc limit 6", id, 6).into_iter().map(thumb).collect();
-            people.push(Person { id, name, me: me != 0, photos, faces });
+            people.push(Person { id, name, me: me != 0, photos, faces, aliases: alias_list(&aliases) });
         }
         let mut groups = Vec::new();
         let mut st = db
@@ -351,10 +363,16 @@ pub fn name_group(group: i64, name: String, me: bool, person: Option<i64>, fresh
     } else if name.is_empty() {
         None
     } else {
+        // someone called this already - by their name or one of their other names
+        let low = name.to_lowercase();
         let same: Vec<(i64, String)> = db
-            .prepare("select id, name from people where lower(name) = lower(?1)")
-            .and_then(|mut s| s.query_map([&name], |r| Ok((r.get(0)?, r.get(1)?))).map(|r| r.flatten().collect()))
-            .map_err(|e| e.to_string())?;
+            .prepare("select id, name, coalesce(aliases, '') from people")
+            .and_then(|mut s| s.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).map(|r| r.flatten().collect::<Vec<_>>()))
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter(|(_, n, a)| n.to_lowercase() == low || alias_list(a).iter().any(|x| x.to_lowercase() == low))
+            .map(|(id, n, _)| (id, n))
+            .collect();
         if !same.is_empty() && !fresh {
             return Ok(Naming { done: false, choose: same.into_iter().map(|(id, n)| someone(&db, id, n)).collect() });
         }
@@ -364,6 +382,21 @@ pub fn name_group(group: i64, name: String, me: bool, person: Option<i64>, fresh
     db.execute("update grps set person = ?1 where id = ?2", params![pid, group]).map_err(|e| e.to_string())?;
     regroup(&app);
     Ok(Naming { done: true, choose: Vec::new() })
+}
+
+/// A person's other names ("Samuel, سام, Abu Sami"): any of them finds them.
+#[tauri::command]
+pub fn set_aliases(person: i64, aliases: String) -> Result<Vec<String>, String> {
+    let db = connect().map_err(|e| e.to_string())?;
+    let name: String = db.query_row("select name from people where id = ?1", [person], |r| r.get(0)).map_err(|e| e.to_string())?;
+    let mut list: Vec<String> = Vec::new();
+    for a in alias_list(&aliases) {
+        if a.to_lowercase() != name.to_lowercase() && !list.iter().any(|x| x.to_lowercase() == a.to_lowercase()) {
+            list.push(a);
+        }
+    }
+    db.execute("update people set aliases = ?1 where id = ?2", params![list.join(", "), person]).map_err(|e| e.to_string())?;
+    Ok(list)
 }
 
 /// A group that is not a person to name (a poster, a statue, strangers): out of the panel.
@@ -407,19 +440,21 @@ pub struct Photo {
     h: u32,
 }
 
-/// The people Orbis knows (to tell "Ahmed" the person from a word in a file name): id, name, is you, and
-/// a small picture of their face (two can share a name; the face tells them apart).
+/// The people Orbis knows (to tell "Ahmed" the person from a word in a file name): id, name, is you, a small
+/// picture of their face (two can share a name; the face tells them apart), and their other names.
 #[tauri::command]
-pub fn face_names() -> Vec<(i64, String, bool, String)> {
+pub fn face_names() -> Vec<(i64, String, bool, String, Vec<String>)> {
     let Ok(db) = connect() else { return Vec::new() };
     let Ok(mut st) = db.prepare(
-        "select p.id, p.name, p.me, (select f.id from faces f join grps g on g.id = f.grp where g.person = p.id order by f.score desc limit 1) from people p",
+        "select p.id, p.name, p.me, (select f.id from faces f join grps g on g.id = f.grp where g.person = p.id order by f.score desc limit 1), coalesce(p.aliases, '') from people p",
     ) else {
         return Vec::new();
     };
-    st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)? != 0, r.get::<_, Option<i64>>(3)?.map(thumb).unwrap_or_default())))
-        .map(|r| r.flatten().collect())
-        .unwrap_or_default()
+    st.query_map([], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)? != 0, r.get::<_, Option<i64>>(3)?.map(thumb).unwrap_or_default(), alias_list(&r.get::<_, String>(4)?)))
+    })
+    .map(|r| r.flatten().collect())
+    .unwrap_or_default()
 }
 
 /// Photos with all of these people in them, newest first.

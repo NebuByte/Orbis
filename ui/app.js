@@ -1774,7 +1774,8 @@ function nearly(a, b) {          // the same, or one letter added, dropped or ch
 function peopleQuery(q) {
   if (!faceNames.length || !setting('faces', false)) return null;
   const words = foldAr(q).split(/[\s,]+/).filter(Boolean), slots = [], unknown = [];
-  const known = faceNames.map(([id, n, isMe]) => ({ id, me: isMe, w: foldAr(n).split(/\s+/) }));
+  // every name a person goes by - their name and their other names (Samuel, سام) - is one way to find them
+  const known = faceNames.flatMap(([id, n, isMe, , aka]) => [n, ...(aka || [])].map(x => ({ id, me: isMe, w: foldAr(x).split(/\s+/) })));
   const meP = known.find(k => k.me);
   let asking = false, meAsked = false;
   for (let i = 0; i < words.length;) {
@@ -1782,10 +1783,10 @@ function peopleQuery(q) {
     for (const k of known) {             // a whole name, the longest that fits
       if (k.w.length >= len && k.w.every((x, j) => words[i + j] && nearly(words[i + j], x))) {
         if (k.w.length > len) { len = k.w.length; ids = []; }
-        ids.push(k.id);
+        if (!ids.includes(k.id)) ids.push(k.id);
       }
     }
-    if (!len) { ids = known.filter(k => nearly(words[i], k.w[0])).map(k => k.id); len = ids.length ? 1 : 0; }   // a first name
+    if (!len) { ids = [...new Set(known.filter(k => nearly(words[i], k.w[0])).map(k => k.id))]; len = ids.length ? 1 : 0; }   // a first name
     if (len) { slots.push({ ids }); i += len; continue; }
     if (ME_WORDS.test(words[i]) || (words[i] === 'my' && /^(photos?|pictures?|pics)$/.test(words[i + 1] || ''))) { meAsked = true; asking = true; i++; continue; }
     if (PEOPLE_FILL.test(words[i])) { asking = asking || ASKING.test(words[i]); i++; continue; }
@@ -1813,8 +1814,10 @@ async function renderPeople() {
     <p class="wsub">The faces in your photos, grouped by person. Name a group once; that person's new photos join by themselves. A name already in use asks whether it is the same person (two people can share a name). Then search “photos of me”, a first or full name, or “me and …”. Click a face that is someone else to take it out. Everything stays on this PC.${f.running ? ` Still looking at photos: ${num(f.done)} of ${num(f.of)}.` : ''}</p>
     ${r.people.length ? `<div class="pplsec">NAMED · ${r.people.length}</div><div class="pplgrid">${r.people.map(p => `<div class="pplcard named">
       <div class="pplf">${p.faces.slice(0, 4).map(img).join('')}</div>
-      <b dir="auto" data-pnamebox="${p.id}">${esc(p.name)}${p.me ? ' <small>· you</small>' : ''}</b><span>${num(p.photos)} photo${p.photos === 1 ? '' : 's'}</span>
-      <div class="pplacts"><button type="button" data-pfind="${esc(p.me ? 'me' : p.name)}" data-pid="${p.id}">PHOTOS</button><button type="button" data-prename="${p.id}" data-old="${esc(p.name)}">RENAME</button></div></div>`).join('')}</div>` : ''}
+      <b dir="auto" data-pnamebox="${p.id}">${esc(p.name)}${p.me ? ' <small>· you</small>' : ''}</b>
+      ${p.aliases.length ? `<em class="paka" dir="auto" data-pakabox="${p.id}">also ${p.aliases.map(esc).join(' · ')}</em>` : `<em class="paka" data-pakabox="${p.id}" hidden></em>`}
+      <span>${num(p.photos)} photo${p.photos === 1 ? '' : 's'}</span>
+      <div class="pplacts"><button type="button" data-pfind="${esc(p.me ? 'me' : p.name)}" data-pid="${p.id}">PHOTOS</button><button type="button" data-prename="${p.id}" data-old="${esc(p.name)}">RENAME</button><button type="button" data-paka="${p.id}" data-old="${esc(p.aliases.join(', '))}" title="Other names they go by: Samuel, سام, Abu Sami">OTHER NAMES</button></div></div>`).join('')}</div>` : ''}
     ${(() => {   // the people in photos with you first: the ones you are likeliest to name
       const card = g => `<div class="pplcard" data-gcard="${g.id}">
       <div class="pplf">${g.faces.slice(0, 4).map(([fid, p]) => `<button type="button" class="pface" data-face="${fid}" title="Not this person: take this face out">${img(p)}</button>`).join('')}</div>
@@ -1831,7 +1834,12 @@ async function renderPeople() {
 $('ppeople').onclick = openPeople;
 $('peopled').addEventListener('click', async e => {
   if (e.target === $('peopled') || e.target.closest('[data-pplx]')) { $('peopled').hidden = true; $('q').focus(); return; }
-  const t = e.target.closest('[data-gme],[data-ghide],[data-face],[data-pfind],[data-prename],[data-gsame],[data-gnew]'); if (!t) return;
+  const t = e.target.closest('[data-gme],[data-ghide],[data-face],[data-pfind],[data-prename],[data-gsame],[data-gnew],[data-paka]'); if (!t) return;
+  if (t.dataset.paka) {    // their other names, in a box: commas between them
+    const b = $('peoplebox').querySelector(`[data-pakabox="${t.dataset.paka}"]`);
+    b.outerHTML = `<input data-palias="${t.dataset.paka}" value="${esc(t.dataset.old)}" placeholder="Other names, with commas: Samuel, سام" dir="auto" spellcheck="false">`;
+    $('peoplebox').querySelector(`[data-palias="${t.dataset.paka}"]`).focus(); return;
+  }
   if (t.dataset.pfind) { $('peopled').hidden = true; const q = $('q'); q.value = t.dataset.pfind === 'me' ? 'photos of me' : t.dataset.pfind; q.dispatchEvent(new Event('input', { bubbles: true })); q.focus(); return; }
   if (t.dataset.prename) {   // the name becomes a box to type the new one ("" forgets them)
     const b = $('peoplebox').querySelector(`[data-pnamebox="${t.dataset.prename}"]`);
@@ -1849,7 +1857,7 @@ $('peopled').addEventListener('click', async e => {
 });
 $('peopled').addEventListener('keydown', async e => {
   if (e.key === 'Escape') { e.stopPropagation(); $('peopled').hidden = true; $('q').focus(); return; }
-  const inp = e.target.closest('[data-gname],[data-pname]'); if (!inp || e.key !== 'Enter') return;
+  const inp = e.target.closest('[data-gname],[data-pname],[data-palias]'); if (!inp || e.key !== 'Enter') return;
   e.preventDefault();
   try {
     if (inp.dataset.gname) {
@@ -1864,6 +1872,7 @@ $('peopled').addEventListener('keydown', async e => {
       }
       toast(`Named ${name}`);
     }
+    else if (inp.dataset.palias) { const l = await invoke('set_aliases', { person: +inp.dataset.palias, aliases: inp.value }); toast(l.length ? `Also known as ${l.join(', ')}` : 'No other names'); }
     else await invoke('rename_person', { person: +inp.dataset.pname, name: inp.value });
   } catch (err) { toast(String(err)); }
   loadFaceNames(); loadFaceInfo(); renderPeople();

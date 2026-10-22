@@ -501,3 +501,5 @@ body.olock .sv-lock{display:block}
 .pchoose button b{font:600 12px var(--f-ui);color:var(--lit)}
 .pchoose button small{margin-left:auto;font:10.5px var(--f-mono);color:var(--dim)}
 .pchoose .pnew{justify-content:center;color:var(--acc);font:600 9.5px var(--f-hd);letter-spacing:.1em}
+.paka{font:12px var(--f-ui);font-style:normal;color:var(--acc);margin-top:-4px}
+.pplacts button{white-space:nowrap}
