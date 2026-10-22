@@ -233,6 +233,8 @@ pub struct Person {
 pub struct Group {
     id: i64,
     photos: i64,
+    /// photos this face shares with you (the person marked as you): the people you are most likely to name
+    with_me: i64,
     /// [face id, picture path]
     faces: Vec<(i64, String)>,
 }
@@ -245,7 +247,8 @@ fn thumb(face: i64) -> String {
     data().join("thumbs").join(format!("{face}.jpg")).display().to_string()
 }
 
-/// The people you named, and the groups of faces still waiting for a name (most photos first).
+/// The people you named, and the groups of faces still waiting for a name: the ones in photos with
+/// you first, then the most photographed.
 #[tauri::command]
 pub async fn face_people() -> Result<People, String> {
     tauri::async_runtime::spawn_blocking(|| {
@@ -266,11 +269,17 @@ pub async fn face_people() -> Result<People, String> {
         }
         let mut groups = Vec::new();
         let mut st = db
-            .prepare("select g.id, count(distinct f.photo) n from grps g join faces f on f.grp = g.id where g.person is null and g.hidden = 0 group by g.id having n >= 2 order by n desc limit 80")
+            .prepare(
+                "select g.id, count(distinct f.photo) n,
+                        (select count(distinct f2.photo) from faces f2 where f2.grp = g.id and f2.photo in
+                            (select m.photo from faces m join grps mg on mg.id = m.grp join people p on p.id = mg.person where p.me = 1)) w
+                 from grps g join faces f on f.grp = g.id where g.person is null and g.hidden = 0
+                 group by g.id having n >= 2 or w >= 1 order by w desc, n desc limit 80",
+            )
             .map_err(|e| e.to_string())?;
-        for (id, photos) in st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).map_err(|e| e.to_string())?.flatten() {
+        for (id, photos, with_me) in st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))).map_err(|e| e.to_string())?.flatten() {
             let faces = faces_of("select id from faces where grp = ?1 order by score desc limit 6", id, 6).into_iter().map(|f| (f, thumb(f))).collect();
-            groups.push(Group { id, photos, faces });
+            groups.push(Group { id, photos, with_me, faces });
         }
         Ok(People { people, groups })
     })

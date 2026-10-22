@@ -496,7 +496,7 @@ async function runSearch(q, filters = null) {
   if (my !== seq) return;                       // a newer keystroke already won
   exact = ex && ex.hits.length ? { ...ex, q, hits: ex.hits.map(h => ({ ...h, kind: K.FILE, exact: true })) } : null;
   arcs = ar && ar.length ? { q, hits: ar.map(h => ({ ...h, src: 'arc', kind: K.FILE })) } : null; arcsOpen = false;
-  photos = who && ph.length ? { q, who, hits: ph.map(p => ({ src: 'photo', path: p.path, name: fileName(p.path), kind: K.FILE, size: p.size, mtime: p.mtime })) } : null;
+  photos = who && (ph.length || who.unknown.length) ? { q, who, hits: ph.map(p => ({ src: 'photo', path: p.path, name: fileName(p.path), kind: K.FILE, size: p.size, mtime: p.mtime })) } : null;
   dropExtras(semHits);
   apps = a; total = r.total; nameMs = r.ms;
   if (apps.length) ensureIcons(apps).then(() => { if (my === seq) renderResults(); });
@@ -680,7 +680,9 @@ function renderResults() {
   const add = (h, fn) => { const i = rows.length; rows.push(h); return fn(h, i); };
   if (photos && photos.q === pq.text) {   // "photos of me", "Ahmed": the photos they are in, newest first
     const who = [...photos.who.names, ...(photos.who.me ? ['you'] : [])].join(' & ');
-    html += `<div class="sec"><span>PHOTOS OF ${esc(who.toUpperCase())} · ${num(photos.hits.length)}${photos.hits.length >= 120 ? '+' : ''}</span></div><div class="pgrid">`;
+    html += `<div class="sec"><span>PHOTOS OF ${esc(who.toUpperCase())} · ${num(photos.hits.length)}${photos.hits.length >= 120 ? '+' : ''}</span></div>`;
+    if (photos.who.unknown.length) html += `<div class="phint">Orbis doesn't know <b dir="auto">${esc(photos.who.unknown.join(' '))}</b> from your photos yet. <button type="button" data-people>Name them in People ›</button></div>`;
+    html += '<div class="pgrid">';
     photos.hits.forEach(h => { html += add(h, photoTile); });
     html += '</div>';
   }
@@ -745,6 +747,7 @@ $('rlist').addEventListener('click', e => {
   const dp = e.target.closest('[data-dupes]');
   if (dp) { const h = rows[+dp.dataset.dupes]; if (openDupes.has(h)) openDupes.delete(h); else openDupes.add(h); renderResults(); return; }
   if (e.target.closest('[data-arcmore]')) { arcsOpen = true; renderResults(); return; }
+  if (e.target.closest('[data-people]')) { openPeople(); return; }
   const mf = e.target.closest('[data-folder]');
   if (mf) { openFolders.add(+mf.dataset.folder); renderResults(); return; }
   const r = e.target.closest('[data-r]'); if (!r) return;
@@ -1743,24 +1746,40 @@ $('pfaces').onclick = async () => {
 };
 listen('faces-progress', e => { const p = e.payload; faceProg = p.pct >= 100 || p.error ? null : { pct: p.pct, msg: p.msg }; if (p.error) toast(p.msg); loadFaceInfo(); });
 listen('faces-changed', () => { loadFaceInfo(); loadFaceNames(); if (!$('peopled').hidden) renderPeople(); });
-// "photos of me", "Ahmed", "me and Sara", "صور احمد": names Orbis knows, and nothing else, make a search for photos
+// "photos of me", "Ahmed", "me and Sara", "صور احمد": names Orbis knows, and nothing else, make a search for
+// photos. A name one letter off still counts (Sara, Sarah). Asked for someone known *with* a name it does
+// not know ("my pictures with sam"), the known ones' photos come, and a word on who to name.
 const PEOPLE_FILL = /^(photos?|pictures?|pics?|images?|of|with|and|&|the|صور|صورة|مع|و)$/;
+const ASKING = /^(photos?|pictures?|pics?|images?|with|and|&|صور|صورة|مع|و)$/;
 const ME_WORDS = /^(me|myself|انا|صوري)$/;
 const foldAr = s => s.toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+function nearly(a, b) {          // the same, or one letter added, dropped or changed (names of 4+ letters)
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) < 4 || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, d = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++d > 1) return false;
+    if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+  }
+  return d + (a.length - i) + (b.length - j) <= 1;
+}
 function peopleQuery(q) {
   if (!faceNames.length || !setting('faces', false)) return null;
-  const words = foldAr(q).split(/[\s,]+/).filter(Boolean), names = [];
+  const words = foldAr(q).split(/[\s,]+/).filter(Boolean), names = [], unknown = [];
   const known = faceNames.map(([n, isMe]) => [foldAr(n).split(/\s+/), n, isMe]).sort((a, b) => b[0].length - a[0].length);
-  let me = false;
+  let me = false, asking = false;
   for (let i = 0; i < words.length;) {
-    const hit = known.find(([w]) => w.every((x, k) => words[i + k] === x));
+    const hit = known.find(([w]) => w.every((x, k) => words[i + k] && nearly(words[i + k], x)));
     if (hit) { if (hit[2]) me = true; else names.push(hit[1]); i += hit[0].length; continue; }
-    if (ME_WORDS.test(words[i]) || (words[i] === 'my' && /^(photos?|pictures?|pics)$/.test(words[i + 1] || ''))) { me = true; i++; continue; }
-    if (PEOPLE_FILL.test(words[i])) { i++; continue; }
-    return null;                                  // a word that is no one's name: an ordinary search
+    if (ME_WORDS.test(words[i]) || (words[i] === 'my' && /^(photos?|pictures?|pics)$/.test(words[i + 1] || ''))) { me = true; asking = true; i++; continue; }
+    if (PEOPLE_FILL.test(words[i])) { asking = asking || ASKING.test(words[i]); i++; continue; }
+    unknown.push(words[i]); i++;
   }
-  if (me && !faceNames.some(([, m]) => m)) me = false;   // "me" needs someone marked as you
-  return names.length || me ? { names, me } : null;
+  const meKnown = faceNames.some(([, m]) => m);
+  if (!names.length && !(me && meKnown)) return null;          // no one Orbis knows: an ordinary search
+  if (unknown.length && !asking) return null;                   // "ahmed invoice": a file search with a name in it
+  return { names, me: me && meKnown, unknown };
 }
 function openPeople() { $('pop').hidden = true; $('gear').setAttribute('aria-expanded', 'false'); $('peopled').hidden = false; renderPeople(); }
 async function renderPeople() {
@@ -1774,13 +1793,17 @@ async function renderPeople() {
       <div class="pplf">${p.faces.slice(0, 4).map(img).join('')}</div>
       <b dir="auto" data-pnamebox="${p.id}">${esc(p.name)}${p.me ? ' <small>· you</small>' : ''}</b><span>${num(p.photos)} photo${p.photos === 1 ? '' : 's'}</span>
       <div class="pplacts"><button type="button" data-pfind="${esc(p.me ? 'me' : p.name)}">PHOTOS</button><button type="button" data-prename="${p.id}" data-old="${esc(p.name)}">RENAME</button></div></div>`).join('')}</div>` : ''}
-    <div class="pplsec">WHO IS THIS? · ${r.groups.length}</div>
-    ${r.groups.length ? `<div class="pplgrid">${r.groups.map(g => `<div class="pplcard">
+    ${(() => {   // the people in photos with you first: the ones you are likeliest to name
+      const card = g => `<div class="pplcard">
       <div class="pplf">${g.faces.slice(0, 4).map(([fid, p]) => `<button type="button" class="pface" data-face="${fid}" title="Not this person: take this face out">${img(p)}</button>`).join('')}</div>
-      <span>${num(g.photos)} photos</span>
+      <span>${num(g.photos)} photo${g.photos === 1 ? '' : 's'}${g.with_me ? ` · with you in ${num(g.with_me)}` : ''}</span>
       <input data-gname="${g.id}" placeholder="Name, then Enter" spellcheck="false" autocomplete="off" dir="auto">
-      <div class="pplacts"><button type="button" data-gme="${g.id}">THAT'S ME</button><button type="button" data-ghide="${g.id}" title="Not someone to name (a stranger, a poster, a stock photo): out of this list">HIDE</button></div></div>`).join('')}</div>`
-      : `<p class="wsub">${f.running ? 'Faces appear here as the photos are looked at.' : 'No faces are waiting for a name.'}</p>`}
+      <div class="pplacts"><button type="button" data-gme="${g.id}">THAT'S ME</button><button type="button" data-ghide="${g.id}" title="Not someone to name (a stranger, a poster, a stock photo): out of this list">HIDE</button></div></div>`;
+      const withMe = r.groups.filter(g => g.with_me), rest = r.groups.filter(g => !g.with_me);
+      if (!r.groups.length) return `<div class="pplsec">WHO IS THIS?</div><p class="wsub">${f.running ? 'Faces appear here as the photos are looked at.' : 'No faces are waiting for a name.'}</p>`;
+      return (withMe.length ? `<div class="pplsec">IN PHOTOS WITH YOU · ${withMe.length}</div><div class="pplgrid">${withMe.map(card).join('')}</div>` : '')
+        + (rest.length ? `<div class="pplsec">${withMe.length ? 'OTHERS' : 'WHO IS THIS?'} · ${rest.length}</div><div class="pplgrid">${rest.map(card).join('')}</div>` : '');
+    })()}
     <div class="acts2"><button type="button" class="pri" data-pplx>CLOSE</button></div>`;
 }
 $('ppeople').onclick = openPeople;
