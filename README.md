@@ -99,10 +99,10 @@ the name has to open what you say, followed by a request.
 ### Screen saver
 
 When the PC sits idle, Orbis takes over the screen with a big clock and the turning globe. It catches up
-on indexing, then shows the PC's health (processor, memory, drives, battery) and a recap of the day:
-what changed, where, and when. Any key, click or mouse movement brings you back.
+on indexing, then shows the PC's health (processor, memory, drives, battery). Any key, click or mouse
+movement brings you back.
 
-![The screen saver: clock, system health and the day so far](docs/screenshots/screen-saver.jpg)
+![The screen saver: clock and system health](docs/screenshots/screen-saver.jpg)
 
 **Lock with Orbis.** Win+Shift+L (or `> lock`, or "Orbis, lock") puts this view on every screen with a
 quiet LOCKED line; the first key, click, mouse move or switch away brings up Windows' own lock screen, which
