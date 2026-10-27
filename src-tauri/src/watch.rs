@@ -46,7 +46,21 @@ pub struct Flow {
     from: String,
     to: String,
     n: usize,
+    /// the size of the files as they were when Windows reported them (a copy still running counts what
+    /// was there by then)
+    bytes: u64,
 }
+
+/// A drive's write speed, from how fast its free space shrinks (bytes a second; negative: space freed).
+#[derive(Serialize, Clone)]
+pub struct DriveIo {
+    drive: String,
+    free: u64,
+    total: u64,
+    rate: f64,
+}
+/// the watcher's generation: a restart ends the old one's speed thread
+static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// keeps the watcher alive for as long as Orbis runs
 #[derive(Default)]
@@ -54,6 +68,7 @@ pub struct Live(Mutex<Option<notify::RecommendedWatcher>>);
 
 pub fn stop(app: &AppHandle) {
     *app.state::<Live>().0.lock().unwrap_or_else(|e| e.into_inner()) = None;   // dropping the watcher ends it
+    GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 }
 
 pub fn start(app: AppHandle, roots: Vec<PathBuf>) {
@@ -80,6 +95,26 @@ pub fn start(app: AppHandle, roots: Vec<PathBuf>) {
         }
     }
     *app.state::<Live>().0.lock().unwrap_or_else(|e| e.into_inner()) = Some(w);
+    // each watched drive's write speed, once a second ("fs-io")
+    {
+        let (app, gen) = (app.clone(), GEN.load(std::sync::atomic::Ordering::SeqCst));
+        let drives: Vec<String> = roots.iter().filter_map(|r| r.to_str()).filter(|r| r.len() == 3 && r.ends_with(":\\")).map(|r| r[..2].to_string()).collect();
+        std::thread::spawn(move || {
+            let mut before: HashMap<String, (u64, Instant)> = HashMap::new();
+            while GEN.load(std::sync::atomic::Ordering::SeqCst) == gen {
+                let mut out = Vec::new();
+                for d in &drives {
+                    let Some((free, total)) = crate::env::drive_space(d) else { continue };
+                    let now = Instant::now();
+                    let rate = before.get(d).map(|(f, t)| (*f as f64 - free as f64) / now.duration_since(*t).as_secs_f64().max(0.001)).unwrap_or(0.0);
+                    before.insert(d.clone(), (free, now));
+                    out.push(DriveIo { drive: d.clone(), free, total, rate });
+                }
+                let _ = app.emit("fs-io", out);
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        });
+    }
     std::thread::spawn(move || loop {
         let Ok(first) = rx.recv() else { return };
         let mut events: Vec<(Ch, PathBuf)> = Vec::new();
@@ -124,8 +159,13 @@ fn classify(app: &AppHandle, events: Vec<(Ch, PathBuf)>) -> Vec<Flow> {
 }
 /// the same, with the index lookup (name -> folders with a file of that name) passed in
 fn classify_with(events: Vec<(Ch, PathBuf)>, lookup: impl Fn(&HashSet<String>) -> HashMap<String, Vec<String>>) -> Vec<Flow> {
-    let mut flows: HashMap<(&'static str, String, String), usize> = HashMap::new();
-    let mut add = |op: &'static str, from: String, to: String| *flows.entry((op, from, to)).or_insert(0) += 1;
+    let mut flows: HashMap<(&'static str, String, String), (usize, u64)> = HashMap::new();
+    let size = |p: &Path| std::fs::metadata(p).map(|m| if m.is_file() { m.len() } else { 0 }).unwrap_or(0);
+    let mut add = |op: &'static str, from: String, to: String, bytes: u64| {
+        let e = flows.entry((op, from, to)).or_insert((0, 0));
+        e.0 += 1;
+        e.1 += bytes;
+    };
     let (mut created, mut removed) = (Vec::new(), Vec::new());
     let mut from: Option<PathBuf> = None;
     for (k, p) in events {
@@ -136,7 +176,7 @@ fn classify_with(events: Vec<(Ch, PathBuf)>, lookup: impl Fn(&HashSet<String>) -
                 }
             }
             Ch::RenamedTo => match from.take() {
-                Some(f) if parent(&f) != parent(&p) => add("move", parent(&f), parent(&p)),
+                Some(f) if parent(&f) != parent(&p) => add("move", parent(&f), parent(&p), size(&p)),
                 Some(_) => {} // a new name in the same folder: the pulse says enough
                 None => created.push(p), // renamed into sight
             },
@@ -154,12 +194,12 @@ fn classify_with(events: Vec<(Ch, PathBuf)>, lookup: impl Fn(&HashSet<String>) -
     let mut fresh = Vec::new();
     for c in created {
         match gone.get_mut(&name(&c)).and_then(|v| v.pop()) {
-            Some(r) => add("move", parent(&r), parent(&c)),
+            Some(r) => add("move", parent(&r), parent(&c), size(&c)),
             None => fresh.push(c),
         }
     }
     for r in gone.into_values().flatten() {
-        add("delete", parent(&r), String::new());
+        add("delete", parent(&r), String::new(), 0);
     }
     // a new file with the name of one already somewhere else (still there): copied from there
     let files: Vec<PathBuf> = fresh.into_iter().filter(|c| c.is_file()).collect();
@@ -174,12 +214,12 @@ fn classify_with(events: Vec<(Ch, PathBuf)>, lookup: impl Fn(&HashSet<String>) -
         match src {
             Some(s) => {
                 pair_of.insert(to.clone(), s.clone());
-                add("copy", s, to);
+                add("copy", s, to, size(c));
             }
-            None => add("new", String::new(), to),
+            None => add("new", String::new(), to, size(c)),
         }
     }
-    let mut out: Vec<Flow> = flows.into_iter().map(|((op, from, to), n)| Flow { op, from, to, n }).collect();
+    let mut out: Vec<Flow> = flows.into_iter().map(|((op, from, to), (n, bytes))| Flow { op, from, to, n, bytes }).collect();
     out.sort_by(|a, b| b.n.cmp(&a.n));
     out.truncate(16);
     out

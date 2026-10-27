@@ -355,11 +355,18 @@ fn doc_roots(s: &Settings) -> Vec<String> {
     [dirs::desktop_dir(), dirs::document_dir(), dirs::download_dir()].into_iter().flatten().map(|p| p.display().to_string()).collect()
 }
 
-/// What live activity watches: the mapped drives other than the Windows drive (whole), plus the
+/// What live activity watches: every drive other than the Windows drive (whole), plus the
 /// user's own folders when they sit on the Windows drive - never all of C:, which changes constantly.
-fn live_roots(s: &Settings) -> Vec<PathBuf> {
+fn live_roots(_s: &Settings) -> Vec<PathBuf> {
+    // on the map or not: the live activity panel shows them all (the map only its own)
     let sys = env::system_drive();
-    let mut v: Vec<PathBuf> = map_drives(s).into_iter().filter(|d| !d.eq_ignore_ascii_case(&sys)).map(|d| PathBuf::from(format!("{d}\\"))).collect();
+    let mut drives = env::fixed_drives();
+    for p in env::plugged() {
+        if !drives.iter().any(|d| d.eq_ignore_ascii_case(&p.name)) {
+            drives.push(p.name);
+        }
+    }
+    let mut v: Vec<PathBuf> = drives.into_iter().filter(|d| !d.eq_ignore_ascii_case(&sys)).map(|d| PathBuf::from(format!("{d}\\"))).collect();
     for f in env::user_folders() {
         if f.display().to_string().to_lowercase().starts_with(&sys.to_lowercase()) {
             v.push(f);
@@ -882,6 +889,11 @@ fn watch_drives(app: AppHandle) {
             let now = env::plugged();
             log_drives(&app, &now);
             let set = settings_of(&app);
+            if set.live {
+                // a drive came or went: watch what is there now
+                watch::stop(&app);
+                watch::start(app.clone(), live_roots(&set));
+            }
             let mut rescan = false;
             for p in now.iter().filter(|p| !seen.iter().any(|s| s.volume == p.volume)) {
                 match set.external.get(&p.volume) {

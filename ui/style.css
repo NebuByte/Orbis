@@ -360,7 +360,29 @@ body.saver .news{display:none!important}
 .overlay b{font:400 18px var(--f-hd);letter-spacing:.3em;color:var(--lit);text-transform:uppercase}
 .overlay span{font:11px var(--f-mono);color:var(--acc)}
 .toast{position:fixed;left:50%;bottom:54px;transform:translateX(-50%);background:var(--panel);box-shadow:inset 0 0 0 1px var(--acc);color:var(--ink);padding:7px 13px;border-radius:6px;font:11.5px var(--f-mono);z-index:10}
-/* a drive plugged in for the first time */
+/* the live activity panel: what is being copied, moved or deleted right now */
+.lvp{--c-copy:var(--acc);--c-move:var(--lit);--c-delete:#ff6b6b;--c-new:#7dffb0;position:fixed;left:22px;top:64px;z-index:6;width:min(400px,calc(100vw - 44px));display:grid;gap:8px;padding:12px 14px;border-radius:10px;background:color-mix(in srgb,var(--panel) 92%,transparent);box-shadow:inset 0 0 0 1px var(--line);backdrop-filter:blur(6px)}
+.lvp.idle{padding:8px 14px;gap:4px}
+.lvh{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.lvh b{font:700 10px var(--f-hd);letter-spacing:.3em;color:var(--lit)}
+.lvh span{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px 10px}
+.lvh i{font:10.5px var(--f-mono);font-style:normal;color:var(--dim)}
+.lvh i.w{color:var(--acc)}
+.lvh i.f{color:#ff9d9d}
+.lvidle{font:11px var(--f-ui);color:var(--dim)}
+.lvr{display:grid;gap:3px;padding:8px 10px;border-radius:8px;box-shadow:inset 0 0 0 1px var(--line);opacity:.62}
+.lvr.on{opacity:1;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 45%,transparent)}
+.lvt{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.lvt b{font:700 9.5px var(--f-hd);letter-spacing:.22em}
+.lvr.op-copy .lvt b{color:var(--c-copy)} .lvr.op-move .lvt b{color:var(--c-move)} .lvr.op-delete .lvt b{color:var(--c-delete)} .lvr.op-new .lvt b{color:var(--c-new)}
+.lvr.on .lvt b::before{content:'';display:inline-block;width:6px;height:6px;margin-right:7px;border-radius:50%;background:currentColor;vertical-align:1px;animation:lvBlink 1s ease-in-out infinite}
+@keyframes lvBlink{50%{opacity:.25}}
+.lvt small{font:10.5px var(--f-mono);color:var(--ink);white-space:nowrap}
+.lvw{display:flex;align-items:baseline;gap:6px;min-width:0;font:11.5px var(--f-ui);color:var(--ink)}
+.lvw span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.lvw em{font-style:normal;color:var(--dim);flex:none}
+.lvg{width:100%;height:26px;display:block}
+body.saver .lvp{display:none!important}/* a drive plugged in for the first time */
 .dvcard{position:fixed;right:22px;bottom:70px;z-index:11;width:300px;display:grid;gap:7px;padding:14px 16px;border-radius:10px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--acc),0 12px 40px rgba(0,0,0,.35);animation:dvIn .35s ease}
 @keyframes dvIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 .dvh{display:flex;justify-content:space-between;font:700 9.5px var(--f-hd);letter-spacing:.24em;color:var(--acc)}
