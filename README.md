@@ -30,6 +30,9 @@ Every file and folder on your drives, searched as you type in a few milliseconds
 and glowing lines run from the core to every result. Copies of the same item are merged into one
 result, and build output and tool caches rank lower.
 
+Plug in a USB drive or an SD card and Orbis asks once whether it belongs on the map. Say yes and it
+comes back by itself whenever that disk is plugged in, under whatever letter it gets.
+
 ![Searching by name: lines run from the core to each result](docs/screenshots/search.jpg)
 
 ### Ask your documents

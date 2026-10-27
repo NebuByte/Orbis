@@ -2692,6 +2692,47 @@ function renderSaver() {
   $('svMeta').textContent = `UP ${upFor(S.uptime)} · ${num(st.items)} ITEMS${docs ? ` · ${num(docs)} DOCUMENTS` : ''} · INDEXED ${ago(st.built_at)}`;
 }
 
+// ---------------------------------------------------------------- drives that come and go
+// A USB drive or SD card plugged in for the first time asks whether it belongs on the map and in the
+// search. Yes is remembered for that disk whatever letter it gets, and it comes back on its own next
+// time; Never stops the asking; Not now asks again the next time Orbis starts.
+document.body.insertAdjacentHTML('beforeend', '<div class="dvcard" id="dvcard" role="dialog" aria-label="New drive" hidden></div>');
+let dvQueue = [], dvShown = null;
+const dvSkip = new Set();
+function dvNext() {
+  const el = $('dvcard');
+  dvQueue = dvQueue.filter(p => !dvSkip.has(p.volume));
+  dvShown = saverOn ? null : dvQueue[0] || null;
+  el.hidden = !dvShown;
+  if (!dvShown) return;
+  const p = dvShown, more = dvQueue.length - 1;
+  el.innerHTML = `<div class="dvh"><b>NEW DRIVE</b><span>${esc(p.bus)}${more > 0 ? ` · ${more} more` : ''}</span></div>
+    <div class="dvn"><b>${esc(p.name)}</b><span dir="auto">${esc(p.label || p.model || 'Untitled')}</span></div>
+    <div class="dvs">${fmt(p.total)} · ${fmt(p.free)} free${p.label && p.model ? ' · ' + esc(p.model) : ''}</div>
+    <div class="dvq">Add it to the map and the search? Orbis only reads the names of its files.</div>
+    <div class="dvb"><button type="button" data-dv="add">ADD TO ORBIS</button><button type="button" data-dv="later">NOT NOW</button><button type="button" data-dv="never">NEVER</button></div>`;
+}
+function dvAdd(p) { if (!dvQueue.some(x => x.volume === p.volume)) dvQueue.push(p); dvNext(); }
+$('dvcard').addEventListener('click', async e => {
+  const b = e.target.closest('[data-dv]'); if (!b || !dvShown) return;
+  const p = dvShown, k = b.dataset.dv, who = `${p.name} ${p.label}`.trim();
+  dvQueue = dvQueue.filter(x => x.volume !== p.volume);
+  if (k === 'later') dvSkip.add(p.volume);
+  else {
+    try { await invoke('drive_choose', { volume: p.volume, add: k === 'add' }); toast(k === 'add' ? `Adding ${who} to the map…` : `Orbis won't ask about ${who} again`); }
+    catch (err) { toast(String(err)); }
+  }
+  dvNext();
+});
+listen('drive-arrived', e => dvAdd(e.payload));
+listen('drive-back', e => toast(`${e.payload.name} ${e.payload.label} is back · it goes on the map`.replace('  ', ' ')));
+listen('drive-left', e => {
+  const { drive: p, mapped } = e.payload;
+  dvQueue = dvQueue.filter(x => x.volume !== p.volume); dvNext();
+  if (mapped) toast(`${p.name} ${p.label} was taken out · it leaves the map`.replace('  ', ' '));
+});
+listen('saver', () => setTimeout(dvNext, 50));
+invoke('drive_pending').then(list => list.forEach(dvAdd)).catch(() => {});
 // ---------------------------------------------------------------- startup
 async function loadBase() {
   const list = await invoke('base_graph');

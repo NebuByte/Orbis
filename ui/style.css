@@ -354,6 +354,21 @@ body.saver .news{display:none!important}
 .overlay b{font:400 18px var(--f-hd);letter-spacing:.3em;color:var(--lit);text-transform:uppercase}
 .overlay span{font:11px var(--f-mono);color:var(--acc)}
 .toast{position:fixed;left:50%;bottom:54px;transform:translateX(-50%);background:var(--panel);box-shadow:inset 0 0 0 1px var(--acc);color:var(--ink);padding:7px 13px;border-radius:6px;font:11.5px var(--f-mono);z-index:10}
+/* a drive plugged in for the first time */
+.dvcard{position:fixed;right:22px;bottom:70px;z-index:11;width:300px;display:grid;gap:7px;padding:14px 16px;border-radius:10px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--acc),0 12px 40px rgba(0,0,0,.35);animation:dvIn .35s ease}
+@keyframes dvIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.dvh{display:flex;justify-content:space-between;font:700 9.5px var(--f-hd);letter-spacing:.24em;color:var(--acc)}
+.dvh span{color:var(--dim);letter-spacing:.14em}
+.dvn{display:flex;align-items:baseline;gap:10px;min-width:0}
+.dvn b{font:600 20px var(--f-hd);color:var(--lit)}
+.dvn span{font:13px var(--f-ui);color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dvs{font:10.5px var(--f-mono);color:var(--dim)}
+.dvq{font:11.5px/1.45 var(--f-ui);color:var(--ink)}
+.dvb{display:flex;gap:6px;margin-top:2px}
+.dvb button{flex:1;height:28px;border:0;border-radius:6px;box-shadow:inset 0 0 0 1px var(--line);background:transparent;color:var(--acc);font:600 9.5px var(--f-hd);letter-spacing:.1em;cursor:pointer}
+.dvb button:hover{color:var(--lit);box-shadow:inset 0 0 0 1px var(--acc)}
+.dvb button:first-child{background:var(--acc);color:var(--bg);box-shadow:none}
+body.saver .dvcard{display:none!important}
 ::-webkit-scrollbar{width:5px}
 ::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--acc) 25%,transparent);border-radius:3px}
 

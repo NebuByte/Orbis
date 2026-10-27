@@ -40,6 +40,8 @@ const SEM_REFRESH_AFTER_SECS: i64 = 24 * 3600;
 struct Shared {
     idx: RwLock<Option<Arc<Index>>>,
     building: AtomicBool,
+    /// a full scan was asked for while one ran (a drive came or went): run another when it ends
+    again: AtomicBool,
     progress: Arc<AtomicU64>,
     /// lowercase current path -> (where it came from, what moved it)
     moves: RwLock<HashMap<String, (String, String)>>,
@@ -76,6 +78,10 @@ struct Settings {
     /// drives on the map (empty: every fixed drive)
     #[serde(default)]
     drives: Vec<String>,
+    /// drives that come and go (USB, SD cards), by volume: true = on the map whenever plugged in,
+    /// false = never ask again. One that is not here asks when it is plugged in.
+    #[serde(default)]
+    external: std::collections::BTreeMap<String, bool>,
     /// places left out of the map and the search: the suggested ones that are ticked (see places())
     #[serde(default = "default_skip_places")]
     skip_places: Vec<String>,
@@ -207,15 +213,18 @@ fn save_settings(s: &Settings) {
     let _ = std::fs::write(data_dir().join("settings.json"), serde_json::to_string(s).unwrap_or_default());
 }
 
-/// The drives on the map: the ones chosen in settings, or every fixed drive of this PC.
+/// The drives on the map: the ones chosen in settings, or every internal drive of this PC - plus the
+/// external ones (USB, SD cards) you said yes to, while they are plugged in.
 fn map_drives(s: &Settings) -> Vec<String> {
     let fixed = env::fixed_drives();
     let chosen: Vec<String> = s.drives.iter().filter(|d| fixed.iter().any(|f| f.eq_ignore_ascii_case(d))).cloned().collect();
-    if chosen.is_empty() {
-        fixed
-    } else {
-        chosen
+    let mut v = if chosen.is_empty() { fixed.into_iter().filter(|d| env::external(d).is_none()).collect() } else { chosen };
+    for p in env::plugged() {
+        if s.external.get(&p.volume) == Some(&true) && !v.iter().any(|d| d.eq_ignore_ascii_case(&p.name)) {
+            v.push(p.name);
+        }
     }
+    v
 }
 fn roots(s: &Settings) -> Vec<(String, PathBuf)> {
     map_drives(s).into_iter().map(|d| (d.clone(), PathBuf::from(format!("{d}\\")))).filter(|(_, p)| p.exists()).collect()
@@ -794,6 +803,9 @@ fn apply_screensaver(on: bool, minutes: u32) -> Result<(), String> {
 fn start_index(app: AppHandle, force: bool) {
     let s = app.state::<Shared>();
     if s.building.swap(true, Ordering::SeqCst) {
+        if force {
+            s.again.store(true, Ordering::SeqCst);
+        }
         return;
     }
     let app2 = app.clone();
@@ -839,7 +851,75 @@ fn start_index(app: AppHandle, force: bool) {
             let _ = app2.emit("index-ready", ());
         }
         s.building.store(false, Ordering::SeqCst);
+        if s.again.swap(false, Ordering::SeqCst) {
+            start_index(app2.clone(), true);
+        }
     });
+}
+
+// ---------------------------------------------------------------- drives that come and go
+// Every 2 s, which drive letters exist (one cheap call); only when that changes, which of them are
+// external (USB, SD cards). A new one you have not decided about asks ("drive-arrived"; drive_pending
+// for a page that starts later); one you said yes to goes on the map by itself ("drive-back"); taking
+// one out says so ("drive-left", and takes it off the map if it was on it).
+fn watch_drives(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut mask = env::drive_mask();
+        let mut seen = env::plugged();
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            let m = env::drive_mask();
+            if m == mask {
+                continue;
+            }
+            mask = m;
+            std::thread::sleep(Duration::from_millis(800)); // let Windows finish mounting it
+            let now = env::plugged();
+            let set = settings_of(&app);
+            let mut rescan = false;
+            for p in now.iter().filter(|p| !seen.iter().any(|s| s.volume == p.volume)) {
+                match set.external.get(&p.volume) {
+                    Some(true) => {
+                        rescan = true;
+                        let _ = app.emit("drive-back", p);
+                    }
+                    Some(false) => {}
+                    None => {
+                        let _ = app.emit("drive-arrived", p);
+                    }
+                }
+            }
+            for p in seen.iter().filter(|s| !now.iter().any(|n| n.volume == s.volume)) {
+                let mapped = set.external.get(&p.volume) == Some(&true);
+                rescan |= mapped;
+                let _ = app.emit("drive-left", serde_json::json!({ "drive": p, "mapped": mapped }));
+            }
+            seen = now;
+            if rescan {
+                start_index(app.clone(), true);
+            }
+        }
+    });
+}
+/// External drives plugged in now that you have not decided about (the page asks about them).
+#[tauri::command]
+fn drive_pending(st: State<RwLock<Settings>>) -> Vec<env::Plugged> {
+    let set = st.read().unwrap();
+    env::plugged().into_iter().filter(|p| !set.external.contains_key(&p.volume)).collect()
+}
+/// Yes (on the map whenever it is plugged in) or never ask again, for one external drive.
+#[tauri::command]
+fn drive_choose(volume: String, add: bool, app: AppHandle) {
+    let was = {
+        let state = app.state::<RwLock<Settings>>();
+        let mut s = state.write().unwrap();
+        let was = s.external.insert(volume, add);
+        save_settings(&s);
+        was
+    };
+    if add || was == Some(true) {
+        start_index(app, true);
+    }
 }
 
 /// Places left out or taken back in: the index is changed in place - what is left out now is
@@ -1627,6 +1707,7 @@ fn main() {
         .manage(Shared {
             idx: RwLock::new(None),
             building: AtomicBool::new(false),
+            again: AtomicBool::new(false),
             progress: Arc::new(AtomicU64::new(0)),
             moves: RwLock::new(HashMap::new()),
         })
@@ -1688,6 +1769,7 @@ fn main() {
                 let _ = sem::Sem::start_index(&doc_roots(&settings), &settings.sem_device);
             }
             companion::start(h.clone());
+            watch_drives(h.clone());
             fulltext::start(h.clone());
             archives::start(h.clone());
             faces::start(h.clone());
@@ -1708,7 +1790,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             news::news, news::check_feed, news::open_link, preview::preview_text, preview::preview_office, folder_items, activity, reclaim_report, recycle_items, drag_out, answer,
             workspaces::workspaces, workspaces::save_workspace, workspaces::delete_workspace, workspaces::open_workspace, scope_options, check_folder, status, base_graph, search, describe, describe_warm, reindex_docs, details, open_item, reveal_item,
-            vscode_item, rebuild, apps_search, apps_top, app_icons, pin_app, run_command, set_autostart, launch_app, sys_stats, set_kiosk, set_theme, quit_app, system_profile, install_engine, update_settings, exit_saver, start_saver, sky_span, media::now_playing, archives::archive_search, archives::inside_path, archives::archive_status,
+            vscode_item, rebuild, apps_search, apps_top, app_icons, pin_app, run_command, set_autostart, launch_app, sys_stats, set_kiosk, set_theme, quit_app, system_profile, install_engine, update_settings, exit_saver, start_saver, sky_span, drive_pending, drive_choose, media::now_playing, archives::archive_search, archives::inside_path, archives::archive_status,
             faces::face_status, faces::face_setup, faces::face_people, faces::name_group, faces::hide_group, faces::not_this_face, faces::rename_person, faces::set_aliases, faces::face_names, faces::photos_of,
             voice::voice_status, voice::voice_hear, voice::voice_warm, voice::voice_install, companion::companion_type, companion::screens, companion::set_screens, companion::companion_off, fulltext::text_status, fulltext::exact_search, orbis_lock,
             win_minimize, win_toggle_maximize, win_hide
