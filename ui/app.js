@@ -2829,13 +2829,26 @@ function lvBump(o, now, n) {
 }
 const lvRate = (o, now) => [1, 2, 3, 4, 5].reduce((s, k) => s + o.hist[(Math.floor(now) - k + 60) % 60], 0) / 5;
 const lvFmtRate = r => r < 10 ? r.toFixed(1) : String(Math.round(r));
+// one job, one row: a copy mirrors its folders, so the folders both ends share at the end are dropped -
+// E:\Users\Sam\Music -> F:\Backup\Old PC\Sam\Music is the job E:\Users -> F:\Backup\Old PC;
+// a delete or new files go with their top folder (D:\Projects\...)
+function lvJob(f) {
+  if (f.from && f.to) {
+    const a = f.from.split('\\'), b = f.to.split('\\');
+    let k = 0;
+    while (k < a.length - 1 && k < b.length - 1 && a[a.length - 1 - k].toLowerCase() === b[b.length - 1 - k].toLowerCase()) k++;
+    return [a.slice(0, a.length - k).join('\\'), b.slice(0, b.length - k).join('\\')];
+  }
+  const top = p => p.split('\\').slice(0, 3).join('\\');
+  return [f.from ? top(f.from) : '', f.to ? top(f.to) : ''];
+}
 listen('fs-flow', e => {
   const now = Date.now() / 1000;
   for (const f of e.payload) {
-    const key = f.op + '|' + f.from + '|' + f.to;
+    const [from, to] = lvJob(f), key = f.op + '|' + from + '|' + to;
     let o = liveOps.get(key);
-    if (!o) { o = { op: f.op, from: f.from, to: f.to, n: 0, bytes: 0, hist: new Array(60).fill(0), first: now }; liveOps.set(key, o); }
-    o.n += f.n; o.bytes += f.bytes || 0; o.last = now; lvBump(o, now, f.n);
+    if (!o) { o = { op: f.op, from, to, n: 0, bytes: 0, hist: new Array(60).fill(0), first: now }; liveOps.set(key, o); }
+    o.n += f.n; o.bytes += f.bytes || 0; o.last = now; o.at = f.to || f.from; lvBump(o, now, f.n);
   }
   renderLive();
 });
@@ -2870,7 +2883,7 @@ function renderLive() {
       const where = o.from && o.to ? `<span title="${esc(o.from)}">${esc(lvShort(o.from))}</span><em>→</em><span title="${esc(o.to)}">${esc(lvShort(o.to))}</span>`
         : `<span title="${esc(o.from || o.to)}">${esc(lvShort(o.from || o.to))}</span>`;
       return `<div class="lvr op-${o.op}"><div class="lvt"><b>${LV_NAMES[o.op] || o.op.toUpperCase()}</b><small>${num(o.n)} file${o.n === 1 ? '' : 's'}${o.bytes ? ' · ' + fmt(o.bytes) : ''}${rr ? ' · ' + lvFmtRate(rr) + '/s' : ''}</small></div>
-        <div class="lvw" dir="auto">${where}</div><canvas class="lvg" data-i="${i}" width="300" height="24"></canvas></div>`;
+        <div class="lvw" dir="auto">${where}</div>${o.at && o.at !== (o.to || o.from) ? `<div class="lvn" dir="auto" title="${esc(o.at)}">now in ${esc(lvShort(o.at))}</div>` : ''}<canvas class="lvg" data-i="${i}" width="300" height="24"></canvas></div>`;
     }).join('') : '<div class="lvidle">Files are being written; Orbis cannot tell from where.</div>');
   running.slice(0, 6).forEach((o, i) => {
     const cv = $('lvx').querySelector(`canvas[data-i="${i}"]`); if (!cv) return;

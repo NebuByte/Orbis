@@ -389,6 +389,7 @@ body.saver .news{display:none!important}
 .lvw{display:flex;align-items:baseline;gap:6px;min-width:0;font:11.5px var(--f-ui);color:var(--ink)}
 .lvw span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .lvw em{font-style:normal;color:var(--dim);flex:none}
+.lvn{font:10px var(--f-mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lvg{width:100%;height:24px;display:block}
 body.saver .lva{display:none!important}
 /* a drive plugged in for the first time */
