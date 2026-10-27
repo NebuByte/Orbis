@@ -2740,6 +2740,7 @@ dependencies = [
  "drag",
  "native-tls",
  "notify",
+ "png 0.17.16",
  "rayon",
  "rusqlite",
  "serde",

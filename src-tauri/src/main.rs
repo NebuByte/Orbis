@@ -18,6 +18,7 @@ mod preview;
 mod reclaim;
 mod sem;
 mod sys;
+mod thumbs;
 mod voice;
 mod watch;
 mod workspaces;
@@ -1703,6 +1704,20 @@ fn main() {
                 }
             }
         }))
+        // http://thumb.localhost/<path>: a small picture of an image file, from Windows' thumbnail cache, made
+        // off the window's threads (see thumbs.rs)
+        .register_asynchronous_uri_scheme_protocol("thumb", |_ctx, req, responder| {
+            let path = thumbs::path_of(req.uri().path());
+            std::thread::spawn(move || {
+                let resp = match thumbs::png(&path, thumbs::SIDE) {
+                    Some(b) => tauri::http::Response::builder().header("Content-Type", "image/png").header("Cache-Control", "max-age=3600").body(b),
+                    None => tauri::http::Response::builder().status(404).body(Vec::new()),
+                };
+                if let Ok(r) = resp {
+                    responder.respond(r);
+                }
+            });
+        })
         .manage(Saver { active: AtomicBool::new(false), only: AtomicBool::new(kind == Launch::Saver), was_min: AtomicBool::new(false), was_hidden: AtomicBool::new(false), lock: AtomicBool::new(false) })
         .manage(Shared {
             idx: RwLock::new(None),

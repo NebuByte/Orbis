@@ -632,9 +632,12 @@ function exactRow(h, i) {
     <span class="s ex" dir="auto">${snip}</span>
     <span class="p2" title="${esc(where)}">${esc(shortPlace(h.path))} · ${day(h.mtime)}</span></div>`;
 }
-// a photo of someone: its small copy (decoding the original, often 20+ megapixels, stalled every keystroke)
+// a picture in the results: a small copy, never the original (decoding a 20-60 megapixel photo stalled the
+// window on every keystroke) - the faces scan's own copy of a photo of someone, else Windows' thumbnail
+const thumbSrc = p => 'http://thumb.localhost/' + encodeURIComponent(p);
 function photoTile(h, i) {
-  return `<button type="button" class="ptile${selHit === h ? ' on' : ''}${cursor === i ? ' cur' : ''}" data-r="${i}" title="${esc(h.name)} · ${day(h.mtime)}"><img src="${window.__TAURI__.core.convertFileSrc(h.thumb || h.path)}" alt="" loading="lazy" decoding="async"></button>`;
+  const src = h.thumb ? window.__TAURI__.core.convertFileSrc(h.thumb) : thumbSrc(h.path);
+  return `<button type="button" class="ptile${selHit === h ? ' on' : ''}${cursor === i ? ' cur' : ''}" data-r="${i}" title="${esc(h.name)} · ${day(h.mtime)}"><img src="${src}" alt="" loading="lazy" decoding="async"></button>`;
 }
 // a file inside an archive, found by its name
 function arcRow(h, i) {
