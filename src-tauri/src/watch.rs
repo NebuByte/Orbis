@@ -206,20 +206,32 @@ fn classify_with(events: Vec<(Ch, PathBuf)>, lookup: impl Fn(&HashSet<String>) -
     let norm = |p: &Path| crate::index::normalize(&p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
     let names: HashSet<String> = files.iter().map(|c| norm(c)).filter(|n| !n.is_empty()).take(LOOKUPS).collect();
     let found = if names.is_empty() { HashMap::new() } else { lookup(&names) };
-    // the folder pairs this batch decided, for the files beyond the ones looked up
-    let mut pair_of: HashMap<String, String> = HashMap::new();
+    // each folder receiving files takes the source most of them point to (a folder of the same name counts
+    // extra): one file with a common name found somewhere else must not redirect a whole copy
+    let tail = |p: &str| p.rsplit('\\').next().unwrap_or("").to_lowercase();
+    let mut votes: HashMap<String, HashMap<String, usize>> = HashMap::new();
     for c in &files {
         let to = parent(c);
-        let src = found.get(&norm(c)).and_then(|v| v.iter().find(|d| !d.eq_ignore_ascii_case(&to)).cloned()).or_else(|| if names.contains(&norm(c)) { None } else { pair_of.get(&to).cloned() });
-        match src {
-            Some(s) => {
-                pair_of.insert(to.clone(), s.clone());
-                add("copy", s, to, size(c));
-            }
-            None => add("new", String::new(), to, size(c)),
+        for d in found.get(&norm(c)).into_iter().flatten().filter(|d| !d.eq_ignore_ascii_case(&to)) {
+            *votes.entry(to.clone()).or_default().entry(d.clone()).or_insert(0) += 1;
         }
     }
-    let mut out: Vec<Flow> = flows.into_iter().map(|((op, from, to), (n, bytes))| Flow { op, from, to, n, bytes }).collect();
+    let best: HashMap<String, String> = votes
+        .into_iter()
+        .filter_map(|(to, m)| {
+            let tt = tail(&to);
+            m.into_iter().max_by_key(|(s, n)| n + if tail(s) == tt { 3 } else { 0 }).map(|(s, _)| (to, s))
+        })
+        .collect();
+    for c in &files {
+        let to = parent(c);
+        // looked up and not found anywhere: new; found, or beyond the names looked up: the folder's source
+        let src = if names.contains(&norm(c)) && !found.contains_key(&norm(c)) { None } else { best.get(&to).cloned() };
+        match src {
+            Some(s) => add("copy", s, to, size(c)),
+            None => add("new", String::new(), to, size(c)),
+        }
+    }    let mut out: Vec<Flow> = flows.into_iter().map(|((op, from, to), (n, bytes))| Flow { op, from, to, n, bytes }).collect();
     out.sort_by(|a, b| b.n.cmp(&a.n));
     out.truncate(16);
     out
@@ -254,5 +266,20 @@ mod tests {
         });
         assert_eq!(ops(&f), vec![("copy".into(), "D:\\Docs".into(), to.clone(), 1), ("new".into(), String::new(), to, 1)]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn one_common_name_does_not_redirect_a_copy() {
+        let dir = std::env::temp_dir().join("orbis-watch-vote").join("Photos");
+        let _ = std::fs::create_dir_all(&dir);
+        let files: Vec<PathBuf> = ["a.jpg", "b.jpg", "readme.txt"].iter().map(|n| dir.join(n)).collect();
+        for f in &files {
+            std::fs::write(f, b"x").unwrap();
+        }
+        let to = dir.display().to_string();
+        let f = classify_with(files.iter().map(|f| (Ch::New, f.clone())).collect(), |names| {
+            names.iter().map(|n| (n.clone(), if n.contains("readme") { vec!["D:\\Other".to_string()] } else { vec!["D:\\Camera\\Photos".to_string()] })).collect()
+        });
+        assert_eq!(ops(&f), vec![("copy".into(), "D:\\Camera\\Photos".into(), to, 3)]);
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 }

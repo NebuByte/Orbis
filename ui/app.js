@@ -2808,14 +2808,18 @@ listen('drive-left', e => {
 });
 listen('saver', () => setTimeout(dvNext, 50));
 invoke('drive_pending').then(list => list.forEach(dvAdd)).catch(() => {});
-// ---------------------------------------------------------------- live activity panel
-// What is being done to files right now, on every data drive (on the map or not), always on screen: one row
-// per operation - copy, move, delete, incoming - with its folders, how many files, how big, how fast, and
-// the last minute as a small graph; and above them each drive's write speed, measured from its free space,
-// so a copy shows even when Orbis cannot tell where its files come from (Windows does not say).
-document.body.insertAdjacentHTML('beforeend', '<section class="lvp" id="lvp" aria-label="Live file activity"><div class="lvh"><b>LIVE</b><span id="lvio"></span></div><div id="lvrows"></div></section>');
-const liveOps = new Map(), LV_KEEP = 45;          // an operation stays listed this long after its last file
-let liveIo = [];
+// ---------------------------------------------------------------- live activity
+// What is being done to files right now, on every data drive (on the map or not). While something runs, a
+// slim bar at the bottom says what and how fast: the busiest operation, its files a second, each drive's
+// write speed (from its free space: a copy shows even when Orbis cannot tell where its files come from -
+// Windows does not say). A click opens the details: every operation running, its folders, files, size and
+// the last minute as a small graph. Nothing shows while nothing happens. Windows never says how many files
+// a copy will have, so the bar shows work flowing, not a percentage.
+document.body.insertAdjacentHTML('beforeend', `<section class="lva" id="lva" aria-label="File activity" hidden>
+  <div class="lvx" id="lvx" hidden></div>
+  <button type="button" class="lvm" id="lvm" aria-expanded="false"><span id="lvmt"></span><i class="lvbar"><i></i></i></button></section>`);
+const liveOps = new Map(), LV_ACTIVE = 6, LV_KEEP = 60;   // running: a file in the last 6 s
+let liveIo = [], liveIoAvg = new Map(), lvOpen = false;
 const LV_NAMES = { copy: 'COPY', move: 'MOVE', delete: 'DELETE', new: 'INCOMING' };
 function lvBump(o, now, n) {
   const s = Math.floor(now);
@@ -2823,6 +2827,8 @@ function lvBump(o, now, n) {
   while (o.sec < s) { o.sec++; o.hist[o.sec % 60] = 0; }
   o.hist[s % 60] += n;
 }
+const lvRate = (o, now) => [1, 2, 3, 4, 5].reduce((s, k) => s + o.hist[(Math.floor(now) - k + 60) % 60], 0) / 5;
+const lvFmtRate = r => r < 10 ? r.toFixed(1) : String(Math.round(r));
 listen('fs-flow', e => {
   const now = Date.now() / 1000;
   for (const f of e.payload) {
@@ -2833,37 +2839,50 @@ listen('fs-flow', e => {
   }
   renderLive();
 });
-listen('fs-io', e => { liveIo = e.payload || []; renderLiveIo(); });
+// each drive's speed, averaged over 3 s (free space moves in steps)
+listen('fs-io', e => {
+  liveIo = e.payload || [];
+  for (const d of liveIo) { const a = liveIoAvg.get(d.drive) || []; a.push(d.rate); if (a.length > 3) a.shift(); liveIoAvg.set(d.drive, a); }
+  renderLive();
+});
+const ioBusy = () => liveIo.map(d => { const a = liveIoAvg.get(d.drive) || [d.rate]; return { ...d, rate: a.reduce((s, x) => s + x, 0) / a.length }; }).filter(d => Math.abs(d.rate) > 1024 * 1024);
+const ioText = d => `${d.drive} ${d.rate > 0 ? 'writing' : 'freeing'} ${fmt(Math.abs(d.rate))}/s`;
 // "F:\Backup\From Old Laptop\Downloads" -> "F:\…\From Old Laptop\Downloads"
 const lvShort = p => { const parts = (p || '').split('\\').filter(Boolean); return parts.length <= 3 ? p : `${parts[0]}\\…\\${parts.slice(-2).join('\\')}`; };
-function renderLiveIo() {
-  const busy = liveIo.filter(d => Math.abs(d.rate) > 512 * 1024);
-  $('lvio').innerHTML = busy.length ? busy.map(d => `<i class="${d.rate > 0 ? 'w' : 'f'}">${esc(d.drive)} ${d.rate > 0 ? 'writing' : 'freeing'} ${fmt(Math.abs(d.rate))}/s</i>`).join('') : '<i>drives quiet</i>';
-}
 function renderLive() {
   const now = Date.now() / 1000;
   for (const [k, o] of liveOps) if (now - o.last > LV_KEEP) liveOps.delete(k);
-  const list = [...liveOps.values()].sort((a, b) => b.last - a.last).slice(0, 6);
-  $('lvp').classList.toggle('idle', !list.length);
-  $('lvrows').innerHTML = list.length ? list.map((o, i) => {
+  const running = [...liveOps.values()].filter(o => now - o.last < LV_ACTIVE).sort((a, b) => lvRate(b, now) - lvRate(a, now) || b.last - a.last);
+  const io = ioBusy(), on = running.length > 0 || io.some(d => d.rate > 0);
+  $('lva').hidden = !on || saverOn;
+  if (!on) { lvOpen = false; $('lvx').hidden = true; $('lvm').setAttribute('aria-expanded', 'false'); return; }
+  // the bar: the busiest operation in one line
+  const top = running[0], r = top ? lvRate(top, now) : 0;
+  const what = top ? `<b class="op-${top.op}">${LV_NAMES[top.op] || top.op.toUpperCase()}</b><span dir="auto">${top.to ? '→ ' + esc(lvShort(top.to)) : esc(lvShort(top.from))}</span>`
+    : '<b class="op-new">WRITING</b>';
+  $('lvmt').innerHTML = `${what}<small>${top ? `${r ? lvFmtRate(r) + ' files/s · ' : ''}${num(top.n)} file${top.n === 1 ? '' : 's'}` : ''}${io.length ? (top ? ' · ' : '') + io.map(ioText).join(' · ') : ''}${running.length > 1 ? ` · +${running.length - 1} more` : ''}</small>`;
+  $('lvm').className = 'lvm op-' + (top ? top.op : 'new');
+  if (!lvOpen) return;
+  // the details: every operation running
+  $('lvx').innerHTML = `<div class="lvh"><b>RUNNING NOW</b><span>${io.map(d => `<i class="${d.rate > 0 ? 'w' : 'f'}">${esc(ioText(d))}</i>`).join('')}</span></div>`
+    + (running.length ? running.slice(0, 6).map((o, i) => {
+      const rr = lvRate(o, now);
+      const where = o.from && o.to ? `<span title="${esc(o.from)}">${esc(lvShort(o.from))}</span><em>→</em><span title="${esc(o.to)}">${esc(lvShort(o.to))}</span>`
+        : `<span title="${esc(o.from || o.to)}">${esc(lvShort(o.from || o.to))}</span>`;
+      return `<div class="lvr op-${o.op}"><div class="lvt"><b>${LV_NAMES[o.op] || o.op.toUpperCase()}</b><small>${num(o.n)} file${o.n === 1 ? '' : 's'}${o.bytes ? ' · ' + fmt(o.bytes) : ''}${rr ? ' · ' + lvFmtRate(rr) + '/s' : ''}</small></div>
+        <div class="lvw" dir="auto">${where}</div><canvas class="lvg" data-i="${i}" width="300" height="24"></canvas></div>`;
+    }).join('') : '<div class="lvidle">Files are being written; Orbis cannot tell from where.</div>');
+  running.slice(0, 6).forEach((o, i) => {
+    const cv = $('lvx').querySelector(`canvas[data-i="${i}"]`); if (!cv) return;
     lvBump(o, now, 0);
-    const recent = [1, 2, 3, 4, 5].reduce((s, k) => s + o.hist[(Math.floor(now) - k + 60) % 60], 0) / 5, active = now - o.last < 3;
-    const where = o.from && o.to ? `<span title="${esc(o.from)}">${esc(lvShort(o.from))}</span><em>→</em><span title="${esc(o.to)}">${esc(lvShort(o.to))}</span>`
-      : `<span title="${esc(o.from || o.to)}">${esc(lvShort(o.from || o.to))}</span>`;
-    return `<div class="lvr op-${o.op}${active ? ' on' : ''}"><div class="lvt"><b>${LV_NAMES[o.op] || o.op.toUpperCase()}</b>
-      <small>${num(o.n)} file${o.n === 1 ? '' : 's'}${o.bytes ? ' · ' + fmt(o.bytes) : ''}${active && recent ? ` · ${recent < 10 ? recent.toFixed(1) : Math.round(recent)}/s` : active ? '' : ' · done ' + Math.round(now - o.last) + ' s ago'}</small></div>
-      <div class="lvw" dir="auto">${where}</div><canvas class="lvg" data-i="${i}" width="240" height="26"></canvas></div>`;
-  }).join('') : '<div class="lvidle">No file operations right now.</div>';
-  // the last minute, one bar a second
-  list.forEach((o, i) => {
-    const cv = $('lvrows').querySelector(`canvas[data-i="${i}"]`); if (!cv) return;
-    const c = cv.getContext('2d'), s = Math.floor(now), max = Math.max(1, ...o.hist), col = getComputedStyle($('lvp')).getPropertyValue(`--c-${o.op}`).trim() || theme.acc;
-    c.clearRect(0, 0, 240, 26); c.fillStyle = col;
-    for (let k = 0; k < 60; k++) { const v = o.hist[(s - 59 + k + 60) % 60]; if (!v) continue; const h = Math.max(2, 24 * v / max); c.globalAlpha = .35 + .65 * (k / 59); c.fillRect(k * 4, 26 - h, 3, h); }
+    const c = cv.getContext('2d'), s = Math.floor(now), max = Math.max(1, ...o.hist), col = getComputedStyle($('lva')).getPropertyValue(`--c-${o.op}`).trim() || theme.acc;
+    c.clearRect(0, 0, 300, 24); c.fillStyle = col;
+    for (let k = 0; k < 60; k++) { const v = o.hist[(s - 59 + k + 60) % 60]; if (!v) continue; const h = Math.max(2, 22 * v / max); c.globalAlpha = .35 + .65 * (k / 59); c.fillRect(k * 5, 24 - h, 4, h); }
   });
 }
+$('lvm').onclick = () => { lvOpen = !lvOpen; $('lvx').hidden = !lvOpen; $('lvm').setAttribute('aria-expanded', String(lvOpen)); renderLive(); };
 setInterval(() => { if (!document.hidden) renderLive(); }, 1000);
-renderLive(); renderLiveIo();
+listen('saver', () => setTimeout(renderLive, 50));
 // ---------------------------------------------------------------- startup
 async function loadBase() {
   const list = await invoke('base_graph');
