@@ -562,6 +562,22 @@ impl Index {
         k == K_ROOT || k == K_DRIVE || (k == K_DIR && (d <= 3 || (d == 4 && c >= 500) || (d == 5 && c >= 20_000)))
     }
 
+    /// Where files with these (normalized) names already are: name -> the folders of up to 4 of them.
+    /// Live activity uses it to tell a copy (the same name somewhere else) from a new file.
+    pub fn folders_of(&self, names: &std::collections::HashSet<String>) -> std::collections::HashMap<String, Vec<String>> {
+        let hits: Vec<(usize, u32)> = background().install(|| {
+            (1..self.len()).into_par_iter().filter(|&i| self.kind[i] == K_FILE && names.contains(self.norm_name(i))).map(|i| (i, self.parent[i])).collect()
+        });
+        let mut out: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+        for (i, p) in hits {
+            let v = out.entry(self.norm_name(i).to_string()).or_default();
+            if v.len() < 4 && p != NONE {
+                v.push(self.path(p));
+            }
+        }
+        out
+    }
+
     /// What changed between `from` and `to` (seconds): how many files changed under each folder of
     /// the map (counted at the nearest one), the newest of those files, and changes per hour of the
     /// day (`tz` = minutes east of UTC). Copies and build output (see NOISE) are left out.

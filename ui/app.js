@@ -1252,6 +1252,61 @@ listen('fs-activity', e => {
   }
   if (hit) computeHeat();
 });
+// what is being done: a copy or a move is a beam from the folder the files come from to the one they go
+// to, the files streaming along it; a delete is a red ring closing in where it happens, new files a green
+// ripple. Each lasts while the operation goes on and fades 2.5 s after its last file.
+let beams = [];
+const BEAM_LIFE = 2.5;
+const nodeAt = dir => { let p = (dir || '').toLowerCase(), n = null; while (p.length > 2 && !(n = pathIndex.get(p))) { const k = p.lastIndexOf('\\'); if (k < 0) break; p = p.slice(0, k); } return n; };
+listen('fs-flow', e => {
+  if (document.hidden || !pathIndex.size) return;
+  for (const f of e.payload) {
+    const a = f.from ? nodeAt(f.from) : null, b = f.to ? nodeAt(f.to) : null;
+    if (!a && !b) continue;
+    const pair = f.op === 'copy' || f.op === 'move';
+    if (pair && (!a || !b || a === b)) continue;          // both ends in one place on the map: the pulse shows it
+    const key = f.op + '|' + (a ? a.id : '') + '|' + (b ? b.id : '');
+    let bm = beams.find(x => x.key === key);
+    if (!bm) { if (beams.length >= 24) beams.shift(); bm = { key, op: f.op, a, b, n: 0, t0: T, ph: Math.random() }; beams.push(bm); }
+    bm.n += f.n; bm.last = T;
+  }
+});
+function drawBeams(shown) {
+  beams = beams.filter(b => T - b.last < BEAM_LIFE);
+  if (!beams.length) return;
+  const col = { copy: theme.acc, move: theme.lit, delete: '#ff6b6b', new: '#7dffb0' };
+  g.save(); g.lineCap = 'round';
+  g.font = '600 9.5px Bahnschrift,"Segoe UI",sans-serif'; g.letterSpacing = '1.4px'; g.textBaseline = 'middle';
+  for (const b of beams) {
+    const life = Math.min(1, (T - b.t0) / .35) * Math.min(1, (BEAM_LIFE - (T - b.last)) / 1.2), c = col[b.op] || theme.acc;
+    const label = `${b.op.toUpperCase()} · ${num(b.n)}`;
+    if (b.a && b.b) {
+      const v = Math.max(facing(b.a), facing(b.b)); if (v <= 0) continue;
+      const [x0, y0, x1, y1] = [b.a.px, b.a.py, b.b.px, b.b.py], d = Math.hypot(x1 - x0, y1 - y0); if (d < 4) continue;
+      const cx = (x0 + x1) / 2 - (y1 - y0) * .22, cy = (y0 + y1) / 2 + (x1 - x0) * .22;   // a gentle arc
+      const at = s => [(1 - s) * (1 - s) * x0 + 2 * (1 - s) * s * cx + s * s * x1, (1 - s) * (1 - s) * y0 + 2 * (1 - s) * s * cy + s * s * y1];
+      g.globalAlpha = .32 * life * v; g.strokeStyle = c; g.lineWidth = 1.3;
+      g.beginPath(); g.moveTo(x0, y0); g.quadraticCurveTo(cx, cy, x1, y1); g.stroke();
+      // the files on their way: brighter and more of them the busier it is
+      const k = lite() ? 3 : Math.min(9, 3 + Math.floor(Math.log2(1 + b.n))), speed = .55;
+      g.fillStyle = c;
+      for (let i = 0; i < k; i++) {
+        const s = ((T * speed + i / k + b.ph) % 1), [x, y] = at(s);
+        g.globalAlpha = life * v * Math.sin(Math.PI * s) * .95;
+        g.beginPath(); g.arc(x, y, 1.6 + Math.sin(Math.PI * s), 0, 6.3); g.fill();
+      }
+      const [lx, ly] = at(.5);
+      g.globalAlpha = .85 * life * v; g.fillText(label, lx + 8, ly);
+    } else {
+      const n = b.a || b.b, v = facing(n); if (v <= 0 || !shown(n)) continue;
+      const k = ((T - b.t0) % 1.4) / 1.4, r = b.op === 'delete' ? 26 - k * 20 : 6 + k * 22;   // delete closes in, new spreads out
+      g.globalAlpha = life * v * (b.op === 'delete' ? .4 + .6 * k : 1 - k); g.strokeStyle = c; g.lineWidth = 1.6;
+      g.beginPath(); g.arc(n.px, n.py, r, 0, 6.3); g.stroke();
+      g.globalAlpha = .85 * life * v; g.fillStyle = c; g.fillText(label, n.px + 14, n.py - 14);
+    }
+  }
+  g.restore();
+}
 // landmarks: faint names for the drives, the biggest top folders and your biggest projects, on the
 // near side of the globe
 let landmarks = [];
@@ -1610,6 +1665,7 @@ function frame(now) {
     g.beginPath(); g.arc(q.n.px, q.n.py, 6 + k * 26, 0, 6.3); g.stroke();
   }
   g.globalAlpha = 1;
+  drawBeams(shown);
   // landmarks on the near side of the globe
   if (cam.fold > .3 && !lit.length && !lite()) {
     const fa = (cam.fold - .3) / .7, placedL = driveLabels().map(d => ({ x: d.x - d.w / 2, y: d.y, w: d.w }));
