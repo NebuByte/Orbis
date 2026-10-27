@@ -2360,10 +2360,11 @@ $('reclaim').addEventListener('keydown', e => { if (e.key === 'Escape') { $('rec
 // and the places as they are on this PC come from Rust (scope_options).
 let scope = null;
 async function openScope() {
-  let o; try { o = await invoke('scope_options'); } catch (e) { toast(String(e)); return; }
+  let o, drives = []; try { [o, drives] = await Promise.all([invoke('scope_options'), invoke('drive_list').catch(() => [])]); } catch (e) { toast(String(e)); return; }
   const S = st.settings;
   scope = { o, all: !!S.all_types, types: new Set(S.types), places: new Set(S.skip_places), custom: [...S.skip_custom],
-    before: JSON.stringify([...S.skip_places].sort()) + JSON.stringify(S.skip_custom) };
+    before: JSON.stringify([...S.skip_places].sort()) + JSON.stringify(S.skip_custom),
+    drives, dchoice: new Map(drives.map(d => [d.volume, d.choice])) };
   $('pop').hidden = true; $('gear').setAttribute('aria-expanded', 'false');
   renderScope(); $('scope').hidden = false;
 }
@@ -2390,6 +2391,14 @@ function renderScope() {
     <div class="plist">${o.places.map(p => `<label class="place"><input type="checkbox" data-place="${p.key}"${s.places.has(p.key) ? ' checked' : ''}><span><b>${esc(p.label)}</b><small>${esc(p.paths.join(' · ') || 'not on this PC')}</small></span></label>`).join('')}
       ${s.custom.map((c, i) => `<div class="place own"><span><b>${esc(c)}</b><small>your folder</small></span><button type="button" data-rmplace="${i}" aria-label="Stop leaving out ${esc(c)}">×</button></div>`).join('')}</div>
     <div class="add"><input id="scplace" placeholder="Leave out another folder, e.g. D:\\Games" spellcheck="false" autocomplete="off"><button type="button" data-addplace>ADD</button></div>
+    ${s.drives.length ? `<div class="opt"><b>Drives you've plugged in</b><span></span>
+      <small>USB drives and SD cards, the latest first. On the map: read whenever it is plugged in. Ask: Orbis asks the next time. Never: left out without asking.</small></div>
+    <div class="dlog">${s.drives.map((d, i) => {
+      const c = s.dchoice.get(d.volume), now = c === true ? 'map' : c === false ? 'never' : 'ask';
+      const info = [d.label ? d.model : '', fmt(d.total), d.bus, d.present ? 'plugged in now' : 'last seen ' + ago(d.last).toLowerCase()].filter(Boolean).join(' · ');
+      return `<div class="dlrow"><span><b dir="auto">${esc(d.name)} ${esc(d.label || d.model || 'Untitled')}</b><small>${esc(info)}</small></span>
+        <div class="seg dlseg">${[['map', 'ON THE MAP'], ['ask', 'ASK'], ['never', 'NEVER']].map(([k, l]) => `<button type="button" data-dl="${i}" data-dlv="${k}" aria-pressed="${now === k}">${l}</button>`).join('')}</div></div>`;
+    }).join('')}</div>` : ''}
     <div class="acts2"><button type="button" data-scope="cancel">CANCEL</button><button type="button" class="pri" data-scope="apply">APPLY</button></div>`;
 }
 function addExts() {
@@ -2409,6 +2418,9 @@ async function addPlace() {
 async function applyScope() {
   const s = scope, places = [...s.places].sort(), moved = JSON.stringify(places) + JSON.stringify(s.custom) !== s.before;
   await setPrefs({ all_types: s.all, types: [...s.types].sort(), skip_places: places, skip_custom: s.custom });
+  for (const d of s.drives.filter(d => s.dchoice.get(d.volume) !== d.choice)) {
+    await invoke('drive_set', { volume: d.volume, choice: s.dchoice.get(d.volume) ?? null }).catch(e => toast(String(e)));
+  }
   $('scope').hidden = true; scope = null;
   toast(moved ? 'Saved. Updating the index…' : 'Saved');
   if (hasQuery()) runQuery($('q').value);
@@ -2425,6 +2437,8 @@ $('scope').addEventListener('click', e => {
   const rx = t.closest('[data-rmext]'); if (rx) { s.types.delete(rx.dataset.rmext); renderScope(); return; }
   if (t.closest('[data-addext]')) { addExts(); return; }
   const rp = t.closest('[data-rmplace]'); if (rp) { s.custom.splice(+rp.dataset.rmplace, 1); renderScope(); return; }
+  const dl = t.closest('[data-dl]');
+  if (dl) { const v = dl.dataset.dlv; s.dchoice.set(s.drives[+dl.dataset.dl].volume, v === 'map' ? true : v === 'never' ? false : null); renderScope(); return; }
   if (t.closest('[data-addplace]')) { addPlace(); return; }
   const act = t.closest('[data-scope]'); if (!act) return;
   if (act.dataset.scope === 'cancel') { $('scope').hidden = true; scope = null; } else applyScope();
@@ -2724,7 +2738,7 @@ $('dvcard').addEventListener('click', async e => {
   dvQueue = dvQueue.filter(x => x.volume !== p.volume);
   if (k === 'later') dvSkip.add(p.volume);
   else {
-    try { await invoke('drive_choose', { volume: p.volume, add: k === 'add' }); toast(k === 'add' ? `Adding ${who} to the map…` : `Orbis won't ask about ${who} again`); }
+    try { await invoke('drive_choose', { volume: p.volume, add: k === 'add' }); toast(k === 'add' ? `Adding ${who} to the map…` : `Orbis won't ask about ${who} again · undo it in What Orbis searches`); }
     catch (err) { toast(String(err)); }
   }
   dvNext();

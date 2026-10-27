@@ -83,6 +83,9 @@ struct Settings {
     /// false = never ask again. One that is not here asks when it is plugged in.
     #[serde(default)]
     external: std::collections::BTreeMap<String, bool>,
+    /// every external drive Orbis has seen, so a choice (a "never" by mistake) can be changed later
+    #[serde(default)]
+    drive_log: Vec<DriveSeen>,
     /// places left out of the map and the search: the suggested ones that are ticked (see places())
     #[serde(default = "default_skip_places")]
     skip_places: Vec<String>,
@@ -867,6 +870,7 @@ fn watch_drives(app: AppHandle) {
     std::thread::spawn(move || {
         let mut mask = env::drive_mask();
         let mut seen = env::plugged();
+        log_drives(&app, &seen);
         loop {
             std::thread::sleep(Duration::from_secs(2));
             let m = env::drive_mask();
@@ -876,6 +880,7 @@ fn watch_drives(app: AppHandle) {
             mask = m;
             std::thread::sleep(Duration::from_millis(800)); // let Windows finish mounting it
             let now = env::plugged();
+            log_drives(&app, &now);
             let set = settings_of(&app);
             let mut rescan = false;
             for p in now.iter().filter(|p| !seen.iter().any(|s| s.volume == p.volume)) {
@@ -902,6 +907,84 @@ fn watch_drives(app: AppHandle) {
         }
     });
 }
+/// An external drive as Orbis last saw it.
+#[derive(Serialize, Deserialize, Clone)]
+struct DriveSeen {
+    volume: String,
+    /// the letter it had last time ("F:")
+    name: String,
+    label: String,
+    model: String,
+    bus: String,
+    total: u64,
+    /// first and last time it was plugged in (seconds)
+    first: i64,
+    last: i64,
+}
+/// Note the drives plugged in now in the log (saved only when something is new: a drive, a name, a day).
+fn log_drives(app: &AppHandle, now: &[env::Plugged]) {
+    if now.is_empty() {
+        return;
+    }
+    let state = app.state::<RwLock<Settings>>();
+    let mut s = state.write().unwrap();
+    let t = crate::now();
+    let mut changed = false;
+    for p in now {
+        match s.drive_log.iter_mut().find(|d| d.volume == p.volume) {
+            Some(d) => {
+                if d.name != p.name || d.label != p.label || t - d.last > 3600 {
+                    (d.name, d.label, d.model, d.total, d.last) = (p.name.clone(), p.label.clone(), p.model.clone(), p.total, t);
+                    changed = true;
+                }
+            }
+            None => {
+                s.drive_log.push(DriveSeen { volume: p.volume.clone(), name: p.name.clone(), label: p.label.clone(), model: p.model.clone(), bus: p.bus.clone(), total: p.total, first: t, last: t });
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        save_settings(&s);
+    }
+}
+#[derive(Serialize)]
+struct DriveRow {
+    #[serde(flatten)]
+    seen: DriveSeen,
+    /// true: on the map; false: never; none: asks when plugged in
+    choice: Option<bool>,
+    present: bool,
+}
+/// Every external drive Orbis has seen, the latest first, with your choice for each.
+#[tauri::command]
+fn drive_list(st: State<RwLock<Settings>>) -> Vec<DriveRow> {
+    let here: Vec<String> = env::plugged().into_iter().map(|p| p.volume).collect();
+    let s = st.read().unwrap();
+    let mut v: Vec<DriveRow> = s.drive_log.iter().map(|d| DriveRow { seen: d.clone(), choice: s.external.get(&d.volume).copied(), present: here.contains(&d.volume) }).collect();
+    v.sort_by(|a, b| b.seen.last.cmp(&a.seen.last));
+    v
+}
+/// Change your mind about a drive: on the map (true), never (false) or ask again (none). The map follows
+/// at once when the drive is plugged in.
+#[tauri::command]
+fn drive_set(volume: String, choice: Option<bool>, app: AppHandle) {
+    let was = {
+        let state = app.state::<RwLock<Settings>>();
+        let mut s = state.write().unwrap();
+        let was = match choice {
+            Some(c) => s.external.insert(volume.clone(), c),
+            None => s.external.remove(&volume),
+        };
+        save_settings(&s);
+        was
+    };
+    let on = |c: Option<bool>| c == Some(true);
+    if on(was) != on(choice) && env::plugged().iter().any(|p| p.volume == volume) {
+        start_index(app, true);
+    }
+}
+
 /// External drives plugged in now that you have not decided about (the page asks about them).
 #[tauri::command]
 fn drive_pending(st: State<RwLock<Settings>>) -> Vec<env::Plugged> {
@@ -1805,7 +1888,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             news::news, news::check_feed, news::open_link, preview::preview_text, preview::preview_office, folder_items, activity, reclaim_report, recycle_items, drag_out, answer,
             workspaces::workspaces, workspaces::save_workspace, workspaces::delete_workspace, workspaces::open_workspace, scope_options, check_folder, status, base_graph, search, describe, describe_warm, reindex_docs, details, open_item, reveal_item,
-            vscode_item, rebuild, apps_search, apps_top, app_icons, pin_app, run_command, set_autostart, launch_app, sys_stats, set_kiosk, set_theme, quit_app, system_profile, install_engine, update_settings, exit_saver, start_saver, sky_span, drive_pending, drive_choose, media::now_playing, archives::archive_search, archives::inside_path, archives::archive_status,
+            vscode_item, rebuild, apps_search, apps_top, app_icons, pin_app, run_command, set_autostart, launch_app, sys_stats, set_kiosk, set_theme, quit_app, system_profile, install_engine, update_settings, exit_saver, start_saver, sky_span, drive_pending, drive_choose, drive_list, drive_set, media::now_playing, archives::archive_search, archives::inside_path, archives::archive_status,
             faces::face_status, faces::face_setup, faces::face_people, faces::name_group, faces::hide_group, faces::not_this_face, faces::rename_person, faces::set_aliases, faces::face_names, faces::photos_of,
             voice::voice_status, voice::voice_hear, voice::voice_warm, voice::voice_install, companion::companion_type, companion::screens, companion::set_screens, companion::companion_off, fulltext::text_status, fulltext::exact_search, orbis_lock,
             win_minimize, win_toggle_maximize, win_hide
