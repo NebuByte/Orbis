@@ -319,7 +319,7 @@ pub fn refresh(app: &AppHandle, force: bool) {
             let t0 = Instant::now();
             for chunk in todo.chunks(64) {
                 // a few at a time, side by side; 7-Zip and tar.exe run at idle priority
-                let listed: Vec<(&(String, u32, u64), Option<Vec<Entry>>)> = chunk.par_iter().with_max_len(1).map(|w| (*w, list(&w.0))).collect();
+                let listed: Vec<(&(String, u32, u64), Option<Vec<Entry>>)> = crate::index::background().install(|| chunk.par_iter().with_max_len(1).map(|w| (*w, list(&w.0))).collect());
                 let tx = db.transaction().map_err(|e| e.to_string())?;
                 for ((p, m, s), entries) in listed {
                     if let Some((id, ..)) = have.get(p) {

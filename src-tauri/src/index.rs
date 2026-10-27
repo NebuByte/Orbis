@@ -188,6 +188,17 @@ fn tally(path: &Path, prog: &AtomicU64) -> (u64, u32) {
     (size + s2, count + c2)
 }
 
+/// Long background work - walking the drives, listing archives - runs on a pool of its own. Searches
+/// share rayon's global pool: with the walk on it too, a search typed during a re-index waited behind
+/// minutes of disk reads (the search froze, the other screen's "today" stayed empty).
+pub fn background() -> &'static rayon::ThreadPool {
+    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 16);
+        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("orbis-bg-{i}")).build().expect("background pool")
+    })
+}
+
 /// Read one folder, then its sub-folders in parallel. On Windows the size and date come
 /// with the directory listing itself, so there is no extra call per file.
 fn walk(path: &Path, prog: &AtomicU64, skip: &Skip) -> Vec<Raw> {
@@ -241,7 +252,7 @@ impl Index {
     pub fn build(roots: &[(String, PathBuf)], skip: &Skip, prog: &AtomicU64) -> Index {
         let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "This PC".into());
         let trees: Vec<(String, Vec<Raw>)> =
-            roots.par_iter().map(|(n, p)| (n.clone(), walk(p, prog, skip))).collect();
+            background().install(|| roots.par_iter().map(|(n, p)| (n.clone(), walk(p, prog, skip))).collect());
         let mut ix = Index { version: VERSION, name_end: vec![0], norm_end: vec![0], ..Default::default() };
         let mut inside = vec![0u32];
         ix.push(&host, NONE, K_ROOT, 0, 0, 0);
@@ -310,7 +321,7 @@ impl Index {
             }
             let p = Path::new(path);
             let mtime = fs::metadata(p).ok().and_then(|m| m.modified().ok()).map(unix).unwrap_or(0);
-            grafts.push((parent, Raw { name: name.to_string(), kind: K_DIR, size: 0, mtime, inside: 0, kids: walk(p, prog, skip) }));
+            grafts.push((parent, Raw { name: name.to_string(), kind: K_DIR, size: 0, mtime, inside: 0, kids: background().install(|| walk(p, prog, skip)) }));
         }
         let mut ix = Index { version: VERSION, built_at: self.built_at, name_end: vec![0], norm_end: vec![0], ..Default::default() };
         let mut map = vec![NONE; n];
