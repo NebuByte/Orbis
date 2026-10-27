@@ -223,13 +223,20 @@ pub fn refresh(app: &AppHandle, force: bool) {
     });
 }
 
-/// After start: once the file index is there, look at what is new; then look again every few hours.
+/// After start: the small copies of photos looked at before they were kept (once; quick when none are
+/// missing), then, once the file index is there, look at what is new; then look again every few hours.
 pub fn start(app: AppHandle) {
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(150));
-        if app.state::<crate::Shared>().idx.read().unwrap().is_some() {
-            refresh(&app, false);
-            std::thread::sleep(Duration::from_secs(4 * 3600));
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(60));
+        if crate::settings_of(&app).faces && available() && db_path().exists() {
+            let _ = Command::new(crate::sem::python()).arg("-u").arg(script()).arg("thumbs").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW | IDLE_PRIORITY_CLASS).status();
+        }
+        loop {
+            std::thread::sleep(Duration::from_secs(90));
+            if app.state::<crate::Shared>().idx.read().unwrap().is_some() {
+                refresh(&app, false);
+                std::thread::sleep(Duration::from_secs(4 * 3600));
+            }
         }
     });
 }
@@ -438,6 +445,8 @@ pub struct Photo {
     size: u64,
     w: u32,
     h: u32,
+    /// its small copy for the results ("" until the scan has made one: the original is shown then)
+    thumb: String,
 }
 
 /// The people Orbis knows (to tell "Ahmed" the person from a word in a file name): id, name, is you, a small
@@ -470,14 +479,16 @@ pub async fn photos_of(people: Vec<i64>, limit: usize) -> Result<Vec<Photo>, Str
         }
         let list = ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
         let sql = format!(
-            "select p.path, p.mtime, p.size, p.w, p.h from photos p join faces f on f.photo = p.id join grps g on g.id = f.grp
+            "select p.path, p.mtime, p.size, p.w, p.h, p.id from photos p join faces f on f.photo = p.id join grps g on g.id = f.grp
              where g.person in ({list}) group by p.id having count(distinct g.person) = {} order by p.mtime desc limit ?1",
             ids.len()
         );
         let mut st = db.prepare(&sql).map_err(|e| e.to_string())?;
         let out = st
             .query_map([limit.clamp(1, 500) as i64], |r| {
-                Ok(Photo { path: r.get(0)?, mtime: r.get::<_, i64>(1)? as u32, size: r.get::<_, i64>(2)? as u64, w: r.get::<_, i64>(3)? as u32, h: r.get::<_, i64>(4)? as u32 })
+                let small = data().join("thumbs").join(format!("p{}.jpg", r.get::<_, i64>(5)?));
+                let thumb = if small.exists() { small.display().to_string() } else { String::new() };
+                Ok(Photo { path: r.get(0)?, mtime: r.get::<_, i64>(1)? as u32, size: r.get::<_, i64>(2)? as u64, w: r.get::<_, i64>(3)? as u32, h: r.get::<_, i64>(4)? as u32, thumb })
             })
             .map_err(|e| e.to_string())?
             .flatten()

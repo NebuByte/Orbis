@@ -5,6 +5,8 @@
                                 forget photos no longer listed, then group the new faces; idle priority
   orbis_faces.py group          group again (after a name was given: groups that are clearly the same
                                 person join them)
+  orbis_faces.py thumbs         a small copy of every photo with faces that has none yet (the results show
+                                these: decoding the originals, often 20+ megapixels, stalled the window)
   orbis_faces.py try <list>     (testing) faces per photo and the time it took; nothing is saved
 
 Faces are found with YuNet and told apart with SFace (OpenCV's models, MIT and Apache-2.0, in faces/ next
@@ -31,6 +33,7 @@ MERGE = 0.55         # a whole unnamed group this close to someone named is them
 TURN = 0.45          # faces turned further than this (nose off the eyes' middle, in eye widths) are skipped:
                      # a profile shows too little to tell people apart
 SHARP = 30           # and so are blurred ones (the variance of the face's edges)
+PHOTO_THUMB = 384    # the longest side of a photo's small copy (thumbs/p<photo id>.jpg), for the results
 
 
 # ---------------------------------------------------------------- setup
@@ -248,6 +251,8 @@ def scan(listfile):
                 fid = db.execute('insert into faces(photo, x, y, w, h, score, emb) values(?,?,?,?,?,?,?)',
                                  (pid, x, y, w, h, score, e.tobytes())).lastrowid
                 cv2.imwrite(str(THUMBS / f'{fid}.jpg'), crop, [cv2.IMWRITE_JPEG_QUALITY, 88])
+            if found:
+                photo_thumb(img, pid)
         db.commit()                                    # each photo at once: naming someone meanwhile never waits long
         done += 1
         if done % 100 == 0:
@@ -261,10 +266,37 @@ def scan(listfile):
     print(json.dumps({**counts(db), 'sec': round(time.time() - t0)}), flush=True)
 
 
-def forget(db, photo_id):
-    for fid, in db.execute('select id from faces where photo=?', (photo_id,)).fetchall():
+def photo_thumb(img, pid):
+    """The photo's small copy, for the results."""
+    import cv2
+    h, w = img.shape[:2]
+    k = PHOTO_THUMB / max(h, w)
+    small = cv2.resize(img, (max(1, round(w * k)), max(1, round(h * k))), interpolation=cv2.INTER_AREA) if k < 1 else img
+    cv2.imwrite(str(THUMBS / f'p{pid}.jpg'), small, [cv2.IMWRITE_JPEG_QUALITY, 82])
+
+
+def thumbs():
+    """A small copy of every photo with faces that has none yet (photos looked at before small copies were kept)."""
+    ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x40)   # IDLE
+    db = connect()
+    t0, made = time.time(), 0
+    for pid, path in db.execute('select id, path from photos where n > 0 order by mtime desc').fetchall():
+        if (THUMBS / f'p{pid}.jpg').exists():
+            continue
         try:
-            (THUMBS / f'{fid}.jpg').unlink()
+            img = read(path)
+        except Exception:
+            img = None
+        if img is not None:
+            photo_thumb(img, pid)
+            made += 1
+    print(json.dumps({'made': made, 'sec': round(time.time() - t0)}), flush=True)
+
+
+def forget(db, photo_id):
+    for name in [f'{fid}.jpg' for fid, in db.execute('select id from faces where photo=?', (photo_id,)).fetchall()] + [f'p{photo_id}.jpg']:
+        try:
+            (THUMBS / name).unlink()
         except OSError:
             pass
     db.execute('delete from faces where photo=?', (photo_id,))
@@ -296,6 +328,8 @@ if __name__ == '__main__':
         scan(sys.argv[2])
     elif cmd == 'group':
         db = connect(); group(db); print(json.dumps(counts(db)))
+    elif cmd == 'thumbs':
+        thumbs()
     elif cmd == 'try' and len(sys.argv) > 2:
         try_list(sys.argv[2])
     elif cmd == 'available':

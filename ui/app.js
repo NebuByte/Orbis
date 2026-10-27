@@ -16,7 +16,9 @@ const num = n => Number(n).toLocaleString('en-US');
 const itemsN = n => num(n) + (Number(n) === 1 ? ' item' : ' items');
 const fmt = b => b == null ? '—' : b >= 1e12 ? (b / 1e12).toFixed(2) + ' TB' : b >= 1e9 ? (b / 1e9).toFixed(b >= 1e11 ? 0 : 1) + ' GB'
   : b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : b >= 1e3 ? (b / 1e3).toFixed(0) + ' KB' : b + ' B';
-const day = s => s ? new Date(s * 1000).toLocaleString('en-GB', { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+// one formatter, made once (toLocaleString builds a new one on every call: slow across a page of results)
+const dayFmt = new Intl.DateTimeFormat('en-GB', { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+const day = s => s ? dayFmt.format(new Date(s * 1000)) : '—';
 const K = { FILE: 0, DIR: 1, LINK: 2, DRIVE: 3, ROOT: 4, TOOL: 5 };
 const NONE = 4294967295;
 const KIND_LABEL = { 0: 'File', 1: 'Folder', 2: 'Link / junction', 3: 'Drive', 4: 'This PC', 5: 'Tooling folder (contents not indexed)' };
@@ -630,9 +632,9 @@ function exactRow(h, i) {
     <span class="s ex" dir="auto">${snip}</span>
     <span class="p2" title="${esc(where)}">${esc(shortPlace(h.path))} · ${day(h.mtime)}</span></div>`;
 }
-// a photo of someone: the picture itself
+// a photo of someone: its small copy (decoding the original, often 20+ megapixels, stalled every keystroke)
 function photoTile(h, i) {
-  return `<button type="button" class="ptile${selHit === h ? ' on' : ''}${cursor === i ? ' cur' : ''}" data-r="${i}" title="${esc(h.name)} · ${day(h.mtime)}"><img src="${window.__TAURI__.core.convertFileSrc(h.path)}" alt="" loading="lazy" decoding="async"></button>`;
+  return `<button type="button" class="ptile${selHit === h ? ' on' : ''}${cursor === i ? ' cur' : ''}" data-r="${i}" title="${esc(h.name)} · ${day(h.mtime)}"><img src="${window.__TAURI__.core.convertFileSrc(h.thumb || h.path)}" alt="" loading="lazy" decoding="async"></button>`;
 }
 // a file inside an archive, found by its name
 function arcRow(h, i) {
