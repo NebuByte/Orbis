@@ -1267,8 +1267,18 @@ listen('fs-flow', e => {
     if (pair && (!a || !b || a === b)) continue;          // both ends in one place on the map: the pulse shows it
     const key = f.op + '|' + (a ? a.id : '') + '|' + (b ? b.id : '');
     let bm = beams.find(x => x.key === key);
-    if (!bm) { if (beams.length >= 24) beams.shift(); bm = { key, op: f.op, a, b, n: 0, t0: T, ph: Math.random() }; beams.push(bm); }
+    if (!bm) { if (beams.length >= 24) beams.shift(); bm = { key, op: f.op, a, b, n: 0, t0: T, ph: Math.random(), drive: (f.to || '').slice(0, 2).toUpperCase() }; beams.push(bm); }
+    if (T - bm.last > BEAM_LIFE) bm.t0 = T;   // lit again
     bm.n += f.n; bm.last = T;
+  }
+});
+// a big file says nothing while it is written (Windows reports its size when it closes): while its drive is
+// being written, the latest operation into that drive is still the one going on
+const LIVE_FOR = 120;
+listen('fs-io', e => {
+  for (const d of (e.payload || []).filter(x => x.rate > 1024 * 1024)) {
+    const b = beams.filter(x => x.drive === d.drive.toUpperCase() && x.op !== 'delete' && T - x.last < LIVE_FOR).sort((p, q) => q.last - p.last)[0];
+    if (b) { if (T - b.last > BEAM_LIFE) b.t0 = T; b.last = T; }
   }
 });
 // where a beam ends: the folder's point on the map, or for a whole drive its mark on the orb's ring (the
@@ -1281,12 +1291,13 @@ function beamEnd(n) {
   return { x: n.px, y: n.py, v: facing(n) };
 }
 function drawBeams(shown) {
-  beams = beams.filter(b => T - b.last < BEAM_LIFE);
-  if (!beams.length) return;
+  beams = beams.filter(b => T - b.last < LIVE_FOR);           // kept a while: its drive may still be writing
+  if (!beams.some(b => T - b.last < BEAM_LIFE)) return;
   const col = { copy: theme.acc, move: theme.lit, delete: '#ff6b6b', new: '#7dffb0' };
   g.save(); g.lineCap = 'round';
   g.font = '600 9.5px Bahnschrift,"Segoe UI",sans-serif'; g.letterSpacing = '1.4px'; g.textBaseline = 'middle';
   for (const b of beams) {
+    if (T - b.last >= BEAM_LIFE) continue;
     const life = Math.min(1, (T - b.t0) / .35) * Math.min(1, (BEAM_LIFE - (T - b.last)) / 1.2), c = col[b.op] || theme.acc;
     const label = `${b.op.toUpperCase()} · ${num(b.n)}`;
     if (b.a && b.b) {
@@ -2871,6 +2882,12 @@ listen('fs-flow', e => {
 listen('fs-io', e => {
   liveIo = e.payload || [];
   for (const d of liveIo) { const a = liveIoAvg.get(d.drive) || []; a.push(d.rate); if (a.length > 3) a.shift(); liveIoAvg.set(d.drive, a); }
+  // a big file says nothing while it is written: while its drive is being written, the latest job into it goes on
+  const now = Date.now() / 1000;
+  for (const d of liveIo.filter(x => x.rate > 1024 * 1024)) {
+    const o = [...liveOps.values()].filter(x => (x.to || '').slice(0, 2).toUpperCase() === d.drive.toUpperCase() && x.op !== 'delete' && now - x.last < 120).sort((p, q) => q.last - p.last)[0];
+    if (o) o.last = now;
+  }
   renderLive();
 });
 const ioBusy = () => liveIo.map(d => { const a = liveIoAvg.get(d.drive) || [d.rate]; return { ...d, rate: a.reduce((s, x) => s + x, 0) / a.length }; }).filter(d => Math.abs(d.rate) > 1024 * 1024);
