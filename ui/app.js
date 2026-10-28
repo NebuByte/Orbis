@@ -1271,6 +1271,15 @@ listen('fs-flow', e => {
     bm.n += f.n; bm.last = T;
   }
 });
+// where a beam ends: the folder's point on the map, or for a whole drive its mark on the orb's ring (the
+// drive points sit under the orb, out of sight)
+function beamEnd(n) {
+  if (n.kind === K.DRIVE && stats) {
+    const i = stats.drives.slice(0, 4).findIndex(d => d.name.toLowerCase() === n.name.toLowerCase()), at = driveLabels()[i];
+    if (at) return { x: at.x, y: at.y, v: 1 };
+  }
+  return { x: n.px, y: n.py, v: facing(n) };
+}
 function drawBeams(shown) {
   beams = beams.filter(b => T - b.last < BEAM_LIFE);
   if (!beams.length) return;
@@ -1281,28 +1290,34 @@ function drawBeams(shown) {
     const life = Math.min(1, (T - b.t0) / .35) * Math.min(1, (BEAM_LIFE - (T - b.last)) / 1.2), c = col[b.op] || theme.acc;
     const label = `${b.op.toUpperCase()} · ${num(b.n)}`;
     if (b.a && b.b) {
-      const v = Math.max(facing(b.a), facing(b.b)); if (v <= 0) continue;
-      const [x0, y0, x1, y1] = [b.a.px, b.a.py, b.b.px, b.b.py], d = Math.hypot(x1 - x0, y1 - y0); if (d < 4) continue;
+      const A = beamEnd(b.a), B = beamEnd(b.b), v = Math.max(A.v, B.v); if (v <= 0) continue;
+      const [x0, y0, x1, y1] = [A.x, A.y, B.x, B.y], d = Math.hypot(x1 - x0, y1 - y0); if (d < 4) continue;
       const cx = (x0 + x1) / 2 - (y1 - y0) * .22, cy = (y0 + y1) / 2 + (x1 - x0) * .22;   // a gentle arc
       const at = s => [(1 - s) * (1 - s) * x0 + 2 * (1 - s) * s * cx + s * s * x1, (1 - s) * (1 - s) * y0 + 2 * (1 - s) * s * cy + s * s * y1];
-      g.globalAlpha = .32 * life * v; g.strokeStyle = c; g.lineWidth = 1.3;
+      // the nerve: a glowing line, its ends lit
+      if (!theme.light) g.globalCompositeOperation = 'lighter';
+      g.shadowColor = c; g.shadowBlur = lite() ? 0 : 10;
+      g.globalAlpha = .55 * life * v; g.strokeStyle = c; g.lineWidth = 2;
       g.beginPath(); g.moveTo(x0, y0); g.quadraticCurveTo(cx, cy, x1, y1); g.stroke();
-      // the files on their way: brighter and more of them the busier it is
-      const k = lite() ? 3 : Math.min(9, 3 + Math.floor(Math.log2(1 + b.n))), speed = .55;
       g.fillStyle = c;
+      for (const [x, y] of [[x0, y0], [x1, y1]]) { g.globalAlpha = .7 * life * v; g.beginPath(); g.arc(x, y, 3.2, 0, 6.3); g.fill(); }
+      // the files on their way: more of them the busier it is
+      const k = lite() ? 4 : Math.min(12, 5 + Math.floor(Math.log2(1 + b.n))), speed = .5;
+      g.shadowBlur = lite() ? 0 : 14;
       for (let i = 0; i < k; i++) {
         const s = ((T * speed + i / k + b.ph) % 1), [x, y] = at(s);
-        g.globalAlpha = life * v * Math.sin(Math.PI * s) * .95;
-        g.beginPath(); g.arc(x, y, 1.6 + Math.sin(Math.PI * s), 0, 6.3); g.fill();
+        g.globalAlpha = life * v * Math.sin(Math.PI * s);
+        g.beginPath(); g.arc(x, y, 2.4 + 1.6 * Math.sin(Math.PI * s), 0, 6.3); g.fill();
       }
+      g.shadowBlur = 0; g.globalCompositeOperation = 'source-over';
       const [lx, ly] = at(.5);
       g.globalAlpha = .85 * life * v; g.fillText(label, lx + 8, ly);
     } else {
-      const n = b.a || b.b, v = facing(n); if (v <= 0 || !shown(n)) continue;
+      const n = b.a || b.b, E = beamEnd(n), v = E.v; if (v <= 0 || (n.kind !== K.DRIVE && !shown(n))) continue;
       const k = ((T - b.t0) % 1.4) / 1.4, r = b.op === 'delete' ? 26 - k * 20 : 6 + k * 22;   // delete closes in, new spreads out
-      g.globalAlpha = life * v * (b.op === 'delete' ? .4 + .6 * k : 1 - k); g.strokeStyle = c; g.lineWidth = 1.6;
-      g.beginPath(); g.arc(n.px, n.py, r, 0, 6.3); g.stroke();
-      g.globalAlpha = .85 * life * v; g.fillStyle = c; g.fillText(label, n.px + 14, n.py - 14);
+      g.globalAlpha = life * v * (b.op === 'delete' ? .4 + .6 * k : 1 - k); g.strokeStyle = c; g.lineWidth = 2;
+      g.beginPath(); g.arc(E.x, E.y, r, 0, 6.3); g.stroke();
+      g.globalAlpha = .85 * life * v; g.fillStyle = c; g.fillText(label, E.x + 14, E.y - 14);
     }
   }
   g.restore();
@@ -1665,7 +1680,6 @@ function frame(now) {
     g.beginPath(); g.arc(q.n.px, q.n.py, 6 + k * 26, 0, 6.3); g.stroke();
   }
   g.globalAlpha = 1;
-  drawBeams(shown);
   // landmarks on the near side of the globe
   if (cam.fold > .3 && !lit.length && !lite()) {
     const fa = (cam.fold - .3) / .7, placedL = driveLabels().map(d => ({ x: d.x - d.w / 2, y: d.y, w: d.w }));
@@ -1681,6 +1695,7 @@ function frame(now) {
   }
 
   drawCore(T, intro);
+  drawBeams(shown);                          // over the orb: a beam into a drive ends on its mark on the ring
 
   // lit paths: each one grows out from the core, segment by segment; the label fades in on arrival
   const placed = driveLabels().map(d => ({ x: d.x - d.w / 2, y: d.y - 10, w: d.w, h: 20 }));
