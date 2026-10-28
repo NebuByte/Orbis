@@ -770,12 +770,14 @@ $('rlist').addEventListener('dblclick', e => { const r = e.target.closest('[data
 $('rlist').addEventListener('mouseover', e => { const r = e.target.closest('[data-r]'); const h = r ? rows[+r.dataset.r] : null; const n = h && !h.app ? h : null; if (n !== hl) { hl = n; litVer++; } });
 $('rlist').addEventListener('mouseleave', () => { if (hl) { hl = null; litVer++; } });
 
+let ejectable = new Set();   // the USB drives and SD cards plugged in now ("E:"); kept by loadEjectable
 function renderDetail() {
   const el = $('detail');
   if (!selHit) { el.hidden = true; return; }
   el.hidden = false;
   const h = selHit, d = selInfo;
-  const acts = isDir => `<div class="acts"><button class="pri" data-a="open_item">OPEN</button><button data-a="preview">PREVIEW</button><button data-a="reveal_item" title="Show it in its folder">FOLDER</button>${isDir ? '<button data-a="vscode_item" title="Open in VS Code">VS CODE</button>' : ''}<button data-a="ws" title="Add to a workspace">WORKSPACE</button><button data-a="copy" title="Copy the full path">COPY PATH</button></div>`;
+  const out = d && ejectable.has((d.path || '').replace(/\\$/, '').toUpperCase()) ? d.path.slice(0, 2).toUpperCase() : '';   // a USB drive or SD card itself
+  const acts = isDir => `<div class="acts"><button class="pri" data-a="open_item">OPEN</button><button data-a="preview">PREVIEW</button><button data-a="reveal_item" title="Show it in its folder">FOLDER</button>${isDir ? '<button data-a="vscode_item" title="Open in VS Code">VS CODE</button>' : ''}<button data-a="ws" title="Add to a workspace">WORKSPACE</button><button data-a="copy" title="Copy the full path">COPY PATH</button>${out ? `<button data-a="eject" data-ej="${out}" title="Safely remove ${out}">EJECT</button>` : ''}</div>`;
   if (!h.node) {   // a document the map does not hold
     el.innerHTML = `<div class="nm" dir="auto">${esc(h.name)}</div><div class="pa" dir="auto">${esc(showPath(h.path))}</div>
       <dl><dt>SIZE</dt><dd>${fmt(h.size)}</dd><dt>CHANGED</dt><dd>${day(h.mtime)}</dd></dl>${acts(false)}`;
@@ -794,6 +796,7 @@ function renderDetail() {
 }
 $('detail').addEventListener('click', e => {
   const b = e.target.closest('[data-a]'); if (!b || !selHit) return;
+  if (b.dataset.a === 'eject') { ejectDrive(b.dataset.ej); return; }
   if (b.dataset.a === 'preview') { openQuick(selHit); return; }
   if (b.dataset.a === 'ws') { addToWorkspace(selHit); return; }
   if (b.dataset.a === 'copy') { const p = selInfo ? selInfo.path : selHit.path; navigator.clipboard.writeText(p || '').then(() => toast('Path copied')); return; }
@@ -2479,6 +2482,7 @@ function renderScope() {
       const c = s.dchoice.get(d.volume), now = c === true ? 'map' : c === false ? 'never' : 'ask';
       const info = [d.label ? d.model : '', fmt(d.total), d.bus, d.present ? 'plugged in now' : 'last seen ' + ago(d.last).toLowerCase()].filter(Boolean).join(' · ');
       return `<div class="dlrow"><span><b dir="auto">${esc(d.name)} ${esc(d.label || d.model || 'Untitled')}</b><small>${esc(info)}</small></span>
+        ${d.present && ejectable.has(d.name.toUpperCase()) ? `<button type="button" class="dlej" data-ej="${esc(d.name)}" title="Safely remove ${esc(d.name)}">EJECT</button>` : ''}
         <div class="seg dlseg">${[['map', 'ON THE MAP'], ['ask', 'ASK'], ['never', 'NEVER']].map(([k, l]) => `<button type="button" data-dl="${i}" data-dlv="${k}" aria-pressed="${now === k}">${l}</button>`).join('')}</div></div>`;
     }).join('')}</div>` : ''}
     <div class="acts2"><button type="button" data-scope="cancel">CANCEL</button><button type="button" class="pri" data-scope="apply">APPLY</button></div>`;
@@ -2511,6 +2515,7 @@ $('pscope').onclick = openScope;
 $('scope').addEventListener('click', e => {
   const s = scope; if (!s) return;
   const t = e.target;
+  const ej = t.closest('[data-ej]'); if (ej) { ejectDrive(ej.dataset.ej); return; }
   if (t.closest('[data-all]')) { s.all = !s.all; renderScope(); return; }
   const g = t.closest('[data-grp]');
   if (g) { if (g.disabled) return; const grp = s.o.groups.find(x => x.key === g.dataset.grp), full = grp.exts.every(x => s.types.has(x)); grp.exts.forEach(x => full ? s.types.delete(x) : s.types.add(x)); renderScope(); return; }
@@ -2834,6 +2839,34 @@ listen('drive-left', e => {
 });
 listen('saver', () => setTimeout(dvNext, 50));
 invoke('drive_pending').then(list => list.forEach(dvAdd)).catch(() => {});
+// Taking a drive out. Orbis lets go of a drive by itself whenever Windows asks (Safely Remove, Explorer);
+// EJECT does the asking. When something else still holds the drive the card says what, and FORCE IT takes the
+// disk offline until it is unplugged (Windows asks for an administrator first).
+const loadEjectable = () => invoke('drive_ejectable').then(l => { ejectable = new Set(l.map(x => x.toUpperCase())); if (selHit) renderDetail(); if (scope) renderScope(); }).catch(() => {});
+loadEjectable();
+listen('drives-changed', loadEjectable);
+document.body.insertAdjacentHTML('beforeend', '<div class="dvcard" id="ejcard" role="alertdialog" aria-label="Eject" hidden></div>');
+let ejBusy = false;
+async function ejectDrive(d, force = false) {
+  if (ejBusy) return;
+  ejBusy = true; $('ejcard').hidden = true;
+  toast(force ? `Taking ${d} offline…` : `Ejecting ${d}…`);
+  try { await invoke('drive_eject', { drive: d, force }); toast(`${d} can be unplugged now`); }
+  catch (err) {
+    const el = $('ejcard');
+    el.innerHTML = `<div class="dvh"><b>EJECT</b><span>${esc(d)}</span></div>
+      <div class="dvq">${esc(String(err))}.</div>
+      <div class="dvs">Force it: Windows asks for an administrator, then the drive goes offline until you unplug it. Anything still writing to it stops.</div>
+      <div class="dvb"><button type="button" data-ejk="force">FORCE IT</button><button type="button" data-ejk="again">TRY AGAIN</button><button type="button" data-ejk="close">CLOSE</button></div>`;
+    el.dataset.drive = d; el.hidden = false;
+  }
+  ejBusy = false; loadEjectable();
+}
+$('ejcard').addEventListener('click', e => {
+  const b = e.target.closest('[data-ejk]'); if (!b) return;
+  const el = $('ejcard'), d = el.dataset.drive; el.hidden = true;
+  if (b.dataset.ejk !== 'close') ejectDrive(d, b.dataset.ejk === 'force');
+});
 // ---------------------------------------------------------------- live activity
 // What is being done to files right now, on every data drive (on the map or not). While something runs, a
 // slim bar at the bottom says what and how fast: the busiest operation, its files a second, each drive's

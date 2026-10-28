@@ -74,6 +74,8 @@ pub fn stop(app: &AppHandle) {
 }
 
 pub fn start(app: AppHandle, roots: Vec<PathBuf>) {
+    // a drive being taken out is let go of, not watched (an open watch is enough for Windows to refuse)
+    let roots: Vec<PathBuf> = roots.into_iter().filter(|r| !r.to_str().is_some_and(|s| s.len() >= 2 && crate::eject::leaving(&s[..2]))).collect();
     let (tx, rx) = channel::<(Ch, PathBuf)>();
     let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         let Ok(ev) = res else { return };

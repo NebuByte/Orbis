@@ -8,6 +8,7 @@ mod apps;
 mod archives;
 mod audio;
 mod companion;
+mod eject;
 mod env;
 mod faces;
 mod fulltext;
@@ -877,11 +878,31 @@ fn start_index(app: AppHandle, force: bool) {
 // external (USB, SD cards). A new one you have not decided about asks ("drive-arrived"; drive_pending
 // for a page that starts later); one you said yes to goes on the map by itself ("drive-back"); taking
 // one out says so ("drive-left", and takes it off the map if it was on it).
+/// Live activity again, on the drives there now (and not being taken out), when it is on.
+fn rewatch(app: &AppHandle) {
+    let set = settings_of(app);
+    if set.live {
+        watch::stop(app);
+        watch::start(app.clone(), live_roots(&set));
+    }
+}
+/// The USB drives and SD cards plugged in now ("E:"), the ones Orbis can eject.
+#[tauri::command]
+async fn drive_ejectable() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(|| env::plugged().into_iter().map(|p| p.name).collect()).await.unwrap_or_default()
+}
+/// Eject a USB drive or SD card ("F:"). Ok: it can be unplugged. Err: what still holds it. `force` takes the
+/// disk offline first (Windows asks for an administrator), which nothing can refuse.
+#[tauri::command]
+async fn drive_eject(drive: String, force: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || if force { eject::force(&drive) } else { eject::eject(&drive) }).await.map_err(|e| e.to_string())?
+}
 fn watch_drives(app: AppHandle) {
     std::thread::spawn(move || {
         let mut mask = env::drive_mask();
         let mut seen = env::plugged();
         log_drives(&app, &seen);
+        eject::init(app.clone(), rewatch);
         loop {
             std::thread::sleep(Duration::from_secs(2));
             let m = env::drive_mask();
@@ -892,12 +913,11 @@ fn watch_drives(app: AppHandle) {
             std::thread::sleep(Duration::from_millis(800)); // let Windows finish mounting it
             let now = env::plugged();
             log_drives(&app, &now);
+            eject::guard_all();
+            let _ = app.emit("drives-changed", ());
             let set = settings_of(&app);
-            if set.live {
-                // a drive came or went: watch what is there now
-                watch::stop(&app);
-                watch::start(app.clone(), live_roots(&set));
-            }
+            // a drive came or went: watch what is there now
+            rewatch(&app);
             let mut rescan = false;
             for p in now.iter().filter(|p| !seen.iter().any(|s| s.volume == p.volume)) {
                 match set.external.get(&p.volume) {
@@ -1778,6 +1798,10 @@ fn quit_app(app: AppHandle) {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--offline-disk") {
+        // the administrator half of forcing an eject (eject::force): one disk offline, then gone
+        std::process::exit(eject::offline_disk(args.get(2).and_then(|n| n.parse().ok()).unwrap_or(u32::MAX)));
+    }
     let kind = launch_kind(&args);
     if kind == Launch::Preview {
         return; // the tiny preview in Windows' screen-saver dialog: nothing to draw there
@@ -1924,7 +1948,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             news::news, news::check_feed, news::open_link, preview::preview_text, preview::preview_office, folder_items, activity, reclaim_report, recycle_items, drag_out, answer,
             workspaces::workspaces, workspaces::save_workspace, workspaces::delete_workspace, workspaces::open_workspace, scope_options, check_folder, status, base_graph, search, describe, describe_warm, reindex_docs, details, open_item, reveal_item,
-            vscode_item, rebuild, apps_search, apps_top, app_icons, pin_app, run_command, set_autostart, launch_app, sys_stats, set_kiosk, set_theme, quit_app, system_profile, install_engine, update_settings, exit_saver, start_saver, sky_span, drive_pending, drive_choose, drive_list, drive_set, media::now_playing, archives::archive_search, archives::inside_path, archives::archive_status,
+            vscode_item, rebuild, apps_search, apps_top, app_icons, pin_app, run_command, set_autostart, launch_app, sys_stats, set_kiosk, set_theme, quit_app, system_profile, install_engine, update_settings, exit_saver, start_saver, sky_span, drive_pending, drive_choose, drive_list, drive_set, drive_ejectable, drive_eject, media::now_playing, archives::archive_search, archives::inside_path, archives::archive_status,
             faces::face_status, faces::face_setup, faces::face_people, faces::name_group, faces::hide_group, faces::not_this_face, faces::rename_person, faces::set_aliases, faces::face_names, faces::photos_of,
             voice::voice_status, voice::voice_hear, voice::voice_warm, voice::voice_install, companion::companion_type, companion::screens, companion::set_screens, companion::companion_off, fulltext::text_status, fulltext::exact_search, orbis_lock,
             win_minimize, win_toggle_maximize, win_hide
