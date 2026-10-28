@@ -50,11 +50,27 @@ extern "system" {
     fn GetTickCount64() -> u64;
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct Drive {
     pub name: String,
     pub free: u64,
     pub total: u64,
+}
+
+/// The drives' free space, as last read by a thread of its own every 2 s. Asking Windows directly, a drive
+/// that stopped answering (a USB enclosure retrying a read for 20 s at a time) froze the whole window:
+/// now that drive only keeps its last numbers until it answers again.
+fn drives_now() -> Vec<Drive> {
+    static DRIVES: Mutex<Vec<Drive>> = Mutex::new(Vec::new());
+    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        std::thread::spawn(|| loop {
+            let fresh: Vec<Drive> = crate::env::fixed_drives().into_iter().filter_map(|d| crate::env::drive_space(&d).map(|(free, total)| Drive { name: d, free, total })).collect();
+            *DRIVES.lock().unwrap() = fresh;
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        });
+    }
+    DRIVES.lock().unwrap().clone()
 }
 
 #[derive(Serialize)]
@@ -102,10 +118,7 @@ impl Sys {
             ullAvailExtendedVirtual: 0,
         };
         unsafe { GlobalMemoryStatusEx(&mut m) };
-        let drives = crate::env::fixed_drives()
-            .into_iter()
-            .filter_map(|d| crate::env::drive_space(&d).map(|(free, total)| Drive { name: d, free, total }))
-            .collect();
+        let drives = drives_now();
         let mut p = PowerStatus::default();
         let ok = unsafe { GetSystemPowerStatus(&mut p) } != 0;
         let battery = (ok && p.BatteryLifePercent <= 100 && p.BatteryFlag != 128).then_some(p.BatteryLifePercent);

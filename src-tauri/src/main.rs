@@ -327,7 +327,11 @@ struct ScopeOptions {
 }
 /// The choices for "What Orbis searches": the places as they are on this PC, and the file types.
 #[tauri::command]
-fn scope_options() -> ScopeOptions {
+async fn scope_options() -> Result<ScopeOptions, String> {
+    // checks folders on every drive: off the window's thread
+    tauri::async_runtime::spawn_blocking(scope_now).await.map_err(|e| e.to_string())
+}
+fn scope_now() -> ScopeOptions {
     let mut places = places();
     for p in &mut places {
         p.paths.retain(|x| Path::new(x).is_dir());
@@ -970,8 +974,13 @@ struct DriveRow {
 }
 /// Every external drive Orbis has seen, the latest first, with your choice for each.
 #[tauri::command]
-fn drive_list(st: State<RwLock<Settings>>) -> Vec<DriveRow> {
+async fn drive_list(app: AppHandle) -> Vec<DriveRow> {
+    // drives are asked off the window's thread: one that stopped answering must not freeze it
+    tauri::async_runtime::spawn_blocking(move || drive_rows(&app)).await.unwrap_or_default()
+}
+fn drive_rows(app: &AppHandle) -> Vec<DriveRow> {
     let here: Vec<String> = env::plugged().into_iter().map(|p| p.volume).collect();
+    let st = app.state::<RwLock<Settings>>();
     let s = st.read().unwrap();
     let mut v: Vec<DriveRow> = s.drive_log.iter().map(|d| DriveRow { seen: d.clone(), choice: s.external.get(&d.volume).copied(), present: here.contains(&d.volume) }).collect();
     v.sort_by(|a, b| b.seen.last.cmp(&a.seen.last));
@@ -980,7 +989,10 @@ fn drive_list(st: State<RwLock<Settings>>) -> Vec<DriveRow> {
 /// Change your mind about a drive: on the map (true), never (false) or ask again (none). The map follows
 /// at once when the drive is plugged in.
 #[tauri::command]
-fn drive_set(volume: String, choice: Option<bool>, app: AppHandle) {
+async fn drive_set(volume: String, choice: Option<bool>, app: AppHandle) {
+    let _ = tauri::async_runtime::spawn_blocking(move || set_drive(volume, choice, app)).await;
+}
+fn set_drive(volume: String, choice: Option<bool>, app: AppHandle) {
     let was = {
         let state = app.state::<RwLock<Settings>>();
         let mut s = state.write().unwrap();
@@ -999,9 +1011,15 @@ fn drive_set(volume: String, choice: Option<bool>, app: AppHandle) {
 
 /// External drives plugged in now that you have not decided about (the page asks about them).
 #[tauri::command]
-fn drive_pending(st: State<RwLock<Settings>>) -> Vec<env::Plugged> {
-    let set = st.read().unwrap();
-    env::plugged().into_iter().filter(|p| !set.external.contains_key(&p.volume)).collect()
+async fn drive_pending(app: AppHandle) -> Vec<env::Plugged> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let here = env::plugged();
+        let st = app.state::<RwLock<Settings>>();
+        let set = st.read().unwrap();
+        here.into_iter().filter(|p| !set.external.contains_key(&p.volume)).collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 /// Yes (on the map whenever it is plugged in) or never ask again, for one external drive.
 #[tauri::command]
@@ -1296,9 +1314,13 @@ fn reindex_docs(app: AppHandle) -> Result<(), String> {
 
 /// This PC, for the first-run setup: hardware, drives, user folders.
 #[tauri::command]
-fn system_profile(s: State<sys::Sys>) -> env::Profile {
-    let st = s.sample();
-    env::profile(st.battery.is_some(), st.mem_total)
+async fn system_profile(app: AppHandle) -> Result<env::Profile, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let st = app.state::<sys::Sys>().sample();
+        env::profile(st.battery.is_some(), st.mem_total)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Install the descriptive-search engine; when it is ready, turn the feature on and read documents.
@@ -1336,7 +1358,8 @@ fn update_settings(patch: serde_json::Value, app: AppHandle) -> Result<Settings,
     if after.live != before.live || after.drives != before.drives {
         watch::stop(&app);
         if after.live {
-            watch::start(app.clone(), live_roots(&after));
+            let (app, after) = (app.clone(), after.clone());
+            std::thread::spawn(move || watch::start(app, live_roots(&after))); // lists the drives: never on the window's thread
         }
     }
     if after.drives != before.drives {
@@ -1871,7 +1894,8 @@ fn main() {
                 restore_windows_settings(&h);
             }
             if settings.live {
-                watch::start(h.clone(), live_roots(&settings));
+                let (h2, s2) = (h.clone(), settings.clone());
+                std::thread::spawn(move || watch::start(h2, live_roots(&s2))); // lists the drives: never on the window's thread
             }
             // documents: refresh the meaning index once a day, quietly, at idle priority
             let ss = h.state::<sem::Sem>().status(now());
