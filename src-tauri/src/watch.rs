@@ -115,7 +115,11 @@ pub fn start(app: AppHandle, roots: Vec<PathBuf>) {
             }
         });
     }
-    std::thread::spawn(move || loop {
+    std::thread::spawn(move || {
+    // the operation each folder is receiving files for, lately: a big file announces itself once and is then
+    // only "changed" while it grows, so changes there keep its operation going (and its beam on the map)
+    let mut recent: HashMap<String, (&'static str, String, Instant)> = HashMap::new();
+    loop {
         let Ok(first) = rx.recv() else { return };
         let mut events: Vec<(Ch, PathBuf)> = Vec::new();
         let mut take = |e: (Ch, PathBuf)| {
@@ -138,10 +142,26 @@ pub fn start(app: AppHandle, roots: Vec<PathBuf>) {
         }
         let dirs: HashSet<String> = events.iter().map(|(_, p)| parent(p)).filter(|d| !d.is_empty()).collect();
         let _ = app.emit("fs-activity", dirs.into_iter().take(MAX_PER_BATCH).collect::<Vec<_>>());
-        let flows = classify(&app, events);
+        let changed: HashSet<String> = events.iter().filter(|(k, _)| *k == Ch::Changed).map(|(_, p)| parent(p)).collect();
+        let mut flows = classify(&app, events);
+        let now = Instant::now();
+        for f in flows.iter().filter(|f| !f.to.is_empty() && f.n > 0 && f.op != "delete") {
+            recent.insert(f.to.clone(), (f.op, f.from.clone(), now));
+        }
+        recent.retain(|_, v| now.duration_since(v.2) < Duration::from_secs(600));
+        for d in changed {
+            if flows.iter().any(|f| f.to == d) {
+                continue;
+            }
+            if let Some((op, from, t)) = recent.get_mut(&d) {
+                *t = now;
+                flows.push(Flow { op, from: from.clone(), to: d, n: 0, bytes: 0 }); // still going: no new files
+            }
+        }
         if !flows.is_empty() {
             let _ = app.emit("fs-flow", flows);
         }
+    }
     });
 }
 

@@ -1244,8 +1244,7 @@ listen('fs-activity', e => {
   if (document.hidden || !pathIndex.size) return;
   const now = Date.now() / 1000; let hit = 0;
   for (const dir of e.payload) {
-    let p = dir.toLowerCase(), n = null;
-    while (p.length > 2 && !(n = pathIndex.get(p))) { const k = p.lastIndexOf('\\'); if (k < 0) break; p = p.slice(0, k); }
+    const n = nodeAt(dir);
     if (!n || n.lastPulse > T - .8) continue;
     n.recent = now; n.lastPulse = T; hit++;
     if (pulses.length < 40) pulses.push({ n, t0: T });
@@ -1257,7 +1256,8 @@ listen('fs-activity', e => {
 // ripple. Each lasts while the operation goes on and fades 2.5 s after its last file.
 let beams = [];
 const BEAM_LIFE = 2.5;
-const nodeAt = dir => { let p = (dir || '').toLowerCase(), n = null; while (p.length > 2 && !(n = pathIndex.get(p))) { const k = p.lastIndexOf('\\'); if (k < 0) break; p = p.slice(0, k); } return n; };
+// the nearest folder on the map, or at least its drive (a folder made after the last scan has no point yet)
+const nodeAt = dir => { let p = (dir || '').toLowerCase(), n = null; while (p.length > 2 && !(n = pathIndex.get(p))) { const k = p.lastIndexOf('\\'); if (k < 0) break; p = p.slice(0, k); } return n || pathIndex.get(p.slice(0, 2) + '\\') || null; };
 listen('fs-flow', e => {
   if (document.hidden || !pathIndex.size) return;
   for (const f of e.payload) {
