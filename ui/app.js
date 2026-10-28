@@ -2846,7 +2846,9 @@ document.body.insertAdjacentHTML('beforeend', `<section class="lva" id="lva" ari
   <button type="button" class="lvm" id="lvm" aria-expanded="false"><span id="lvmt"></span><i class="lvbar"><i></i></i></button></section>`);
 const liveOps = new Map(), LV_ACTIVE = 6, LV_KEEP = 60;   // running: a file in the last 6 s
 let liveIo = [], liveIoAvg = new Map(), lvOpen = false;
-const LV_NAMES = { copy: 'COPY', move: 'MOVE', delete: 'DELETE', new: 'INCOMING' };
+const LV_NAMES = { copy: 'COPY', move: 'MOVE', delete: 'DELETE', new: 'NEW FILES' };
+// a copy is what you're watching for; new files are mostly programs saving their own work
+const LV_RANK = { copy: 3, move: 3, delete: 2, new: 1 }, LV_BUSY = 4 * 1024 * 1024;
 function lvBump(o, now, n) {
   const s = Math.floor(now);
   if (o.sec == null) o.sec = s;
@@ -2878,10 +2880,10 @@ listen('fs-flow', e => {
   }
   renderLive();
 });
-// each drive's speed, averaged over 3 s (free space moves in steps)
+// each drive's speeds, averaged over 3 s
 listen('fs-io', e => {
   liveIo = e.payload || [];
-  for (const d of liveIo) { const a = liveIoAvg.get(d.drive) || []; a.push(d.rate); if (a.length > 3) a.shift(); liveIoAvg.set(d.drive, a); }
+  for (const d of liveIo) { const a = liveIoAvg.get(d.drive) || []; a.push(d); if (a.length > 3) a.shift(); liveIoAvg.set(d.drive, a); }
   // a big file says nothing while it is written: while its drive is being written, the latest job into it goes on
   const now = Date.now() / 1000;
   for (const d of liveIo.filter(x => x.rate > 1024 * 1024)) {
@@ -2890,26 +2892,40 @@ listen('fs-io', e => {
   }
   renderLive();
 });
-const ioBusy = () => liveIo.map(d => { const a = liveIoAvg.get(d.drive) || [d.rate]; return { ...d, rate: a.reduce((s, x) => s + x, 0) / a.length }; }).filter(d => Math.abs(d.rate) > 1024 * 1024);
-const ioText = d => `${d.drive} ${d.rate > 0 ? 'writing' : 'freeing'} ${fmt(Math.abs(d.rate))}/s`;
+// the drives busy now: written or freed fast, and while anything is written, the ones it is read from
+const ioBusy = () => {
+  const avg = liveIo.map(d => { const a = liveIoAvg.get(d.drive) || [d], m = k => a.reduce((s, x) => s + (x[k] || 0), 0) / a.length; return { ...d, rate: m('rate'), read: m('read'), freed: m('freed') }; });
+  const writing = avg.some(d => d.rate > LV_BUSY);
+  return avg.filter(d => d.rate > LV_BUSY || d.freed > LV_BUSY || (writing && d.read > LV_BUSY));
+};
+const ioText = d => [d.rate > LV_BUSY && `${d.drive} writing ${fmt(d.rate)}/s`, d.read > LV_BUSY && `${d.drive} reading ${fmt(d.read)}/s`, d.freed > LV_BUSY && `${d.drive} freeing ${fmt(d.freed)}/s`].filter(Boolean).join(' · ');
+// no file news, but one drive read while another is written as fast: a transfer between them (D: → F:)
+function ioPair(io) {
+  const w = io.filter(d => d.rate > LV_BUSY).sort((a, b) => b.rate - a.rate)[0];
+  const r = w && io.filter(d => d.drive !== w.drive && d.read > LV_BUSY).sort((a, b) => b.read - a.read)[0];
+  return r ? `<b class="op-copy">TRANSFER</b><span>${esc(r.drive)} → ${esc(w.drive)}</span>` : '<b class="op-new">WRITING</b>';
+}
 // "F:\Backup\From Old Laptop\Downloads" -> "F:\…\From Old Laptop\Downloads"
 const lvShort = p => { const parts = (p || '').split('\\').filter(Boolean); return parts.length <= 3 ? p : `${parts[0]}\\…\\${parts.slice(-2).join('\\')}`; };
 function renderLive() {
   const now = Date.now() / 1000;
   for (const [k, o] of liveOps) if (now - o.last > LV_KEEP) liveOps.delete(k);
-  const running = [...liveOps.values()].filter(o => now - o.last < LV_ACTIVE).sort((a, b) => lvRate(b, now) - lvRate(a, now) || b.last - a.last);
-  const io = ioBusy(), on = running.length > 0 || io.some(d => d.rate > 0);
+  const io = ioBusy(), into = dr => io.some(d => d.rate > LV_BUSY && d.drive.toUpperCase() === (dr || '').slice(0, 2).toUpperCase());
+  // a few new files (a program saving its work) aren't worth the bar; many, or into a drive being filled, are
+  const running = [...liveOps.values()].filter(o => now - o.last < LV_ACTIVE && (o.op !== 'new' || o.n >= 20 || into(o.to)))
+    .sort((a, b) => LV_RANK[b.op] - LV_RANK[a.op] || lvRate(b, now) - lvRate(a, now) || b.last - a.last);
+  const on = running.length > 0 || io.length > 0;
   $('lva').hidden = !on || saverOn;
   if (!on) { lvOpen = false; $('lvx').hidden = true; $('lvm').setAttribute('aria-expanded', 'false'); return; }
   // the bar: the busiest operation in one line
   const top = running[0], r = top ? lvRate(top, now) : 0;
   const what = top ? `<b class="op-${top.op}">${LV_NAMES[top.op] || top.op.toUpperCase()}</b><span dir="auto">${top.to ? '→ ' + esc(lvShort(top.to)) : esc(lvShort(top.from))}</span>`
-    : '<b class="op-new">WRITING</b>';
+    : ioPair(io);
   $('lvmt').innerHTML = `${what}<small>${top ? `${r ? lvFmtRate(r) + ' files/s · ' : ''}${num(top.n)} file${top.n === 1 ? '' : 's'}` : ''}${io.length ? (top ? ' · ' : '') + io.map(ioText).join(' · ') : ''}${running.length > 1 ? ` · +${running.length - 1} more` : ''}</small>`;
   $('lvm').className = 'lvm op-' + (top ? top.op : 'new');
   if (!lvOpen) return;
   // the details: every operation running
-  $('lvx').innerHTML = `<div class="lvh"><b>RUNNING NOW</b><span>${io.map(d => `<i class="${d.rate > 0 ? 'w' : 'f'}">${esc(ioText(d))}</i>`).join('')}</span></div>`
+  $('lvx').innerHTML = `<div class="lvh"><b>RUNNING NOW</b><span>${io.map(d => `<i class="${d.rate > LV_BUSY || d.read > LV_BUSY ? 'w' : 'f'}">${esc(ioText(d))}</i>`).join('')}</span></div>`
     + (running.length ? running.slice(0, 6).map((o, i) => {
       const rr = lvRate(o, now);
       const where = o.from && o.to ? `<span title="${esc(o.from)}">${esc(lvShort(o.from))}</span><em>→</em><span title="${esc(o.to)}">${esc(lvShort(o.to))}</span>`

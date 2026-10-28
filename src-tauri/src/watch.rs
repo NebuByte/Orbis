@@ -51,13 +51,15 @@ pub struct Flow {
     bytes: u64,
 }
 
-/// A drive's write speed, from how fast its free space shrinks (bytes a second; negative: space freed).
+/// A drive's speeds, in bytes a second: written and read (Windows' own counters), and space freed.
 #[derive(Serialize, Clone)]
 pub struct DriveIo {
     drive: String,
     free: u64,
     total: u64,
     rate: f64,
+    read: f64,
+    freed: f64,
 }
 /// the watcher's generation: a restart ends the old one's speed thread
 static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -100,15 +102,29 @@ pub fn start(app: AppHandle, roots: Vec<PathBuf>) {
         let (app, gen) = (app.clone(), GEN.load(std::sync::atomic::Ordering::SeqCst));
         let drives: Vec<String> = roots.iter().filter_map(|r| r.to_str()).filter(|r| r.len() == 3 && r.ends_with(":\\")).map(|r| r[..2].to_string()).collect();
         std::thread::spawn(move || {
-            let mut before: HashMap<String, (u64, Instant)> = HashMap::new();
+            // (free, read, written, when)
+            let mut before: HashMap<String, (u64, Option<(u64, u64)>, Instant)> = HashMap::new();
             while GEN.load(std::sync::atomic::Ordering::SeqCst) == gen {
                 let mut out = Vec::new();
                 for d in &drives {
                     let Some((free, total)) = crate::env::drive_space(d) else { continue };
+                    let bytes = crate::env::drive_bytes(d);
                     let now = Instant::now();
-                    let rate = before.get(d).map(|(f, t)| (*f as f64 - free as f64) / now.duration_since(*t).as_secs_f64().max(0.001)).unwrap_or(0.0);
-                    before.insert(d.clone(), (free, now));
-                    out.push(DriveIo { drive: d.clone(), free, total, rate });
+                    let (mut rate, mut read, mut freed) = (0.0, 0.0, 0.0);
+                    if let Some((f0, b0, t0)) = before.get(d) {
+                        let secs = now.duration_since(*t0).as_secs_f64().max(0.001);
+                        let shrink = (*f0 as f64 - free as f64) / secs;
+                        freed = (-shrink).max(0.0);
+                        match (b0, bytes) {
+                            (Some((r0, w0)), Some((r, w))) => {
+                                read = r.saturating_sub(*r0) as f64 / secs;
+                                rate = w.saturating_sub(*w0) as f64 / secs;
+                            }
+                            _ => rate = shrink.max(0.0), // no counters: the old guess from free space
+                        }
+                    }
+                    before.insert(d.clone(), (free, bytes, now));
+                    out.push(DriveIo { drive: d.clone(), free, total, rate, read, freed });
                 }
                 let _ = app.emit("fs-io", out);
                 std::thread::sleep(Duration::from_secs(1));
@@ -171,6 +187,11 @@ fn parent(p: &Path) -> String {
 fn name(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
+/// a lowercased file name that programs use for a moment while saving or downloading
+fn scratch(n: &str) -> bool {
+    n.ends_with(".tmp") || n.ends_with('~') || n.starts_with("~$") || n.starts_with(".~") || n.contains(".tmp.") || n.ends_with(".swp")
+        || n.ends_with(".crdownload") || n.ends_with(".part") || n.ends_with(".partial")
+}
 
 /// One batch of changes -> the operations behind them, the biggest first.
 fn classify(app: &AppHandle, events: Vec<(Ch, PathBuf)>) -> Vec<Flow> {
@@ -206,6 +227,9 @@ fn classify_with(events: Vec<(Ch, PathBuf)>, lookup: impl Fn(&HashSet<String>) -
         }
     }
     removed.extend(from);
+    // not deletes: a file saved the safe way (removed, then its new version renamed into its place, so it is
+    // there again) and a program's scratch files
+    removed.retain(|r| !scratch(&name(r)) && !r.exists());
     // removed here and created with the same name there: moved (a cut and paste, across drives too)
     let mut gone: HashMap<String, Vec<PathBuf>> = HashMap::new();
     for r in removed {
@@ -214,6 +238,7 @@ fn classify_with(events: Vec<(Ch, PathBuf)>, lookup: impl Fn(&HashSet<String>) -
     let mut fresh = Vec::new();
     for c in created {
         match gone.get_mut(&name(&c)).and_then(|v| v.pop()) {
+            Some(r) if parent(&r) == parent(&c) => {} // made and dropped in the same breath: a temporary file
             Some(r) => add("move", parent(&r), parent(&c), size(&c)),
             None => fresh.push(c),
         }
@@ -301,5 +326,20 @@ mod tests {
         });
         assert_eq!(ops(&f), vec![("copy".into(), "D:\\Camera\\Photos".into(), to, 3)]);
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+    #[test]
+    fn saving_a_file_is_not_a_delete() {
+        let none = |_: &HashSet<String>| HashMap::new();
+        let dir = std::env::temp_dir().join("orbis-watch-save");
+        let _ = std::fs::create_dir_all(&dir);
+        let (file, tmp) = (dir.join("app.js"), dir.join("app.js.tmp.4120"));
+        std::fs::write(&file, b"x").unwrap();
+        // an editor's safe save: the old one removed, the new one written aside and renamed into its place
+        let f = classify_with(vec![(Ch::Gone, file.clone()), (Ch::New, tmp.clone()), (Ch::RenamedFrom, tmp.clone()), (Ch::RenamedTo, file.clone())], none);
+        assert!(f.is_empty(), "{:?}", ops(&f));
+        // a scratch file made and dropped, and one only seen going
+        let f = classify_with(vec![(Ch::New, dir.join("x.lock")), (Ch::Gone, dir.join("x.lock")), (Ch::Gone, dir.join("~$report.docx"))], none);
+        assert!(f.is_empty(), "{:?}", ops(&f));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -55,6 +55,24 @@ pub fn external(d: &str) -> Option<String> {
         _ => None,
     }
 }
+/// (bytes read, bytes written) through a drive letter since Windows started (IOCTL_DISK_PERFORMANCE; no admin
+/// needed). Free space can't stand in for this: a copy reserves a file's whole size the moment it starts it.
+pub fn drive_bytes(d: &str) -> Option<(u64, u64)> {
+    const IOCTL_DISK_PERFORMANCE: u32 = 0x0007_0020;
+    let h = unsafe { CreateFileW(wide(&format!("\\\\.\\{d}")).as_ptr(), 0, 3, std::ptr::null(), 3, 0, 0) };
+    if h == -1 {
+        return None;
+    }
+    let mut buf = [0u8; 88]; // DISK_PERFORMANCE: BytesRead at 0, BytesWritten at 8
+    let mut got = 0u32;
+    let ok = unsafe { DeviceIoControl(h, IOCTL_DISK_PERFORMANCE, std::ptr::null(), 0, buf.as_mut_ptr() as *mut _, buf.len() as u32, &mut got, std::ptr::null_mut()) };
+    unsafe { CloseHandle(h) };
+    if ok == 0 || got < 16 {
+        return None;
+    }
+    let at = |o: usize| u64::from_le_bytes(buf[o..o + 8].try_into().unwrap());
+    Some((at(0), at(8)))
+}
 /// (bus type, "vendor product") from the disk under a drive letter (IOCTL_STORAGE_QUERY_PROPERTY)
 fn storage_info(d: &str) -> Option<(u32, String)> {
     const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 0x002D_1400;
