@@ -135,6 +135,9 @@ pub fn start(app: AppHandle, roots: Vec<PathBuf>) {
     // the operation each folder is receiving files for, lately: a big file announces itself once and is then
     // only "changed" while it grows, so changes there keep its operation going (and its beam on the map)
     let mut recent: HashMap<String, (&'static str, String, Instant)> = HashMap::new();
+    // files that appeared lately: one gone again within two minutes was a program's lock or scratch file
+    // (a watcher's .lock, a build's temp), not something deleted
+    let mut born: HashMap<PathBuf, Instant> = HashMap::new();
     loop {
         let Ok(first) = rx.recv() else { return };
         let mut events: Vec<(Ch, PathBuf)> = Vec::new();
@@ -156,6 +159,17 @@ pub fn start(app: AppHandle, roots: Vec<PathBuf>) {
         if events.is_empty() {
             continue;
         }
+        let t = Instant::now();
+        born.retain(|_, b| t.duration_since(*b) < Duration::from_secs(120));
+        if born.len() > 100_000 {
+            born.clear(); // a huge copy: forget rather than grow
+        }
+        for (k, p) in &events {
+            if *k == Ch::New {
+                born.insert(p.clone(), t);
+            }
+        }
+        events.retain(|(k, p)| !(*k == Ch::Gone && born.remove(p).is_some()));
         let dirs: HashSet<String> = events.iter().map(|(_, p)| parent(p)).filter(|d| !d.is_empty()).collect();
         let _ = app.emit("fs-activity", dirs.into_iter().take(MAX_PER_BATCH).collect::<Vec<_>>());
         let changed: HashSet<String> = events.iter().filter(|(k, _)| *k == Ch::Changed).map(|(_, p)| parent(p)).collect();
@@ -189,7 +203,7 @@ fn name(p: &Path) -> String {
 }
 /// a lowercased file name that programs use for a moment while saving or downloading
 fn scratch(n: &str) -> bool {
-    n.ends_with(".tmp") || n.ends_with('~') || n.starts_with("~$") || n.starts_with(".~") || n.contains(".tmp.") || n.ends_with(".swp")
+    n.ends_with(".tmp") || n.ends_with(".lock") || n.ends_with('~') || n.starts_with("~$") || n.starts_with(".~") || n.contains(".tmp.") || n.ends_with(".swp")
         || n.ends_with(".crdownload") || n.ends_with(".part") || n.ends_with(".partial")
 }
 
@@ -338,7 +352,7 @@ mod tests {
         let f = classify_with(vec![(Ch::Gone, file.clone()), (Ch::New, tmp.clone()), (Ch::RenamedFrom, tmp.clone()), (Ch::RenamedTo, file.clone())], none);
         assert!(f.is_empty(), "{:?}", ops(&f));
         // a scratch file made and dropped, and one only seen going
-        let f = classify_with(vec![(Ch::New, dir.join("x.lock")), (Ch::Gone, dir.join("x.lock")), (Ch::Gone, dir.join("~$report.docx"))], none);
+        let f = classify_with(vec![(Ch::New, dir.join("x.dat")), (Ch::Gone, dir.join("x.dat")), (Ch::Gone, dir.join("~$report.docx")), (Ch::Gone, dir.join(".watch.lock"))], none);
         assert!(f.is_empty(), "{:?}", ops(&f));
         let _ = std::fs::remove_dir_all(&dir);
     }
