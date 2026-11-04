@@ -35,7 +35,7 @@ webview2-com = "0.39"
 rusqlite = { version = "0.32", features = ["bundled"] }
 # the music visualizer: what the PC plays (WASAPI loopback) and its name (Windows' media controls);
 # already in the tree through Tauri
-windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell", "Win32_Graphics_Gdi", "Media_Control", "Foundation"] }
+windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell", "Win32_Graphics_Gdi", "Media_Control", "Foundation", "UI_Notifications", "Data_Xml_Dom"] }
 
 [profile.release]
 opt-level = 3

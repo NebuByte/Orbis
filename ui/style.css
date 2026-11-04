@@ -555,3 +555,40 @@ body.olock .sv-lock{display:block}
 .pchoose .pnew{justify-content:center;color:var(--acc);font:600 9.5px var(--f-hd);letter-spacing:.1em}
 .paka{font:12px var(--f-ui);font-style:normal;color:var(--acc);margin-top:-4px}
 .pplacts button{white-space:nowrap}
+
+/* timers and alarms: the clock opens them; a chip counts down; a card rings */
+.clock{pointer-events:auto;cursor:pointer}
+.clock:hover b{color:var(--acc)}
+.status .tmchip{font:600 11px var(--f-mono);letter-spacing:.04em;color:var(--lit)}
+.status .tmchip small{color:var(--dim);font-size:9.5px}
+.status .tmchip.ringing{color:#fff;background:#c42b1c;box-shadow:none;animation:blink 1s infinite}
+.tmpanel{position:fixed;left:50%;top:62px;transform:translateX(-50%);width:360px;max-height:calc(100% - 90px);overflow:auto;z-index:9;display:grid;gap:10px;padding:14px;border-radius:12px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--acc),0 14px 44px rgba(0,0,0,.4);animation:dvIn .25s ease}
+.tmh{display:flex;align-items:center;justify-content:space-between}
+.tmh b{font:700 10px var(--f-hd);letter-spacing:.26em;color:var(--acc)}
+.tmx{width:26px;height:26px;border:0;border-radius:6px;background:transparent;color:var(--dim);font:16px/1 var(--f-ui);cursor:pointer}
+.tmx:hover{color:var(--lit);background:color-mix(in srgb,var(--acc) 14%,transparent)}
+.tmlist{display:grid;gap:6px}
+.tmempty{font:11.5px/1.5 var(--f-ui);color:var(--dim);padding:6px 2px}
+.tmitem{position:relative;display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;box-shadow:inset 0 0 0 1px var(--line);overflow:hidden}
+.tmitem.ringing{box-shadow:inset 0 0 0 1px #ff6b6b;background:color-mix(in srgb,#c42b1c 18%,transparent)}
+.tmk{font-size:16px;flex:none}
+.tmn{display:grid;gap:2px;flex:1;min-width:0}
+.tmn b{font:500 18px var(--f-mono);color:var(--lit);letter-spacing:.02em}
+.tmn small{font:10.5px var(--f-mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tmitem button:not(.tmx),.tmrb button{height:28px;padding:0 12px;border:0;border-radius:6px;box-shadow:inset 0 0 0 1px var(--line);background:transparent;color:var(--acc);font:600 9.5px var(--f-hd);letter-spacing:.12em;cursor:pointer}
+.tmitem button.pri,.tmrb button.pri{background:var(--acc);color:var(--bg);box-shadow:none}
+.tmbar{position:absolute;left:0;bottom:0;height:2px;background:var(--acc);opacity:.75}
+.tmquick{display:flex;gap:5px}
+.tmquick button{flex:1;height:28px;border:0;border-radius:6px;box-shadow:inset 0 0 0 1px var(--line);background:transparent;color:var(--acc);font:600 9.5px var(--f-hd);letter-spacing:.1em;cursor:pointer}
+.tmquick button:hover,.tmitem button:not(.tmx):hover{color:var(--lit);box-shadow:inset 0 0 0 1px var(--acc)}
+.tmadd{display:grid;grid-template-columns:1fr 1fr auto;gap:5px}
+.tmadd input{min-width:0;height:30px;padding:0 9px;border:0;border-radius:6px;box-shadow:inset 0 0 0 1px var(--line);background:transparent;color:var(--ink);font:11px var(--f-mono);outline:none}
+.tmadd input:focus{box-shadow:inset 0 0 0 1px var(--acc)}
+.tmadd button{height:30px;padding:0 14px;border:0;border-radius:6px;background:var(--acc);color:var(--bg);font:700 9.5px var(--f-hd);letter-spacing:.14em;cursor:pointer}
+.tmring{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:12;width:340px;display:grid;justify-items:center;gap:8px;padding:24px 22px 20px;border-radius:14px;background:var(--panel);box-shadow:inset 0 0 0 1px #ff6b6b,0 0 0 9999px rgba(0,0,0,.35),0 18px 60px rgba(0,0,0,.5);animation:dvIn .3s ease}
+.tmrh{font:700 11px var(--f-hd);letter-spacing:.3em;color:#ff8c8c;animation:blink 1.2s infinite}
+.tmrt{font:300 44px "Bahnschrift Light",Bahnschrift,var(--f-hd);color:var(--lit);letter-spacing:.04em}
+.tmrl{font:13px var(--f-ui);color:var(--ink);text-align:center}
+.tmrb{display:flex;gap:8px;width:100%;margin-top:6px}
+.tmrb button{flex:1;height:36px}
+body.saver .tmpanel,body.saver .tmring{display:none!important}

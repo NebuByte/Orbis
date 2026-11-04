@@ -297,6 +297,8 @@ const TYPE_GROUPS = {
 function parseQuery(raw) {
   const t = raw.trim();
   if (t.startsWith('=')) return { mode: 'calc', text: t.slice(1).trim(), filters: null, chips: [] };
+  const al = parseAlarm(t);
+  if (al) return { mode: 'alarm', alarm: al, text: t, filters: null, chips: [] };
   if (t.startsWith('>')) return { mode: 'cmd', text: t.slice(1).trim().toLowerCase(), filters: null, chips: [] };
   const f = { exts: [], folders_only: false, since: 0, within: '', min_size: 0 }, words = [], chips = [];
   for (const w of t.split(/\s+/).filter(Boolean)) {
@@ -390,6 +392,7 @@ async function runCmd(c) {
 // Enter (or a click on an app, command or sum) does the thing, then the search clears and the globe returns
 async function actOn(h) {
   if (h.calc != null) copyCalc(h.calc);
+  else if (h.alarm) { if (!await setAlarm(h.alarm)) return; }
   else if (h.cmd) { if (!await runCmd(h.cmd)) return; }
   else if (h.app) launch(h.app);
   else act('open_item', h);
@@ -667,6 +670,13 @@ function renderResults() {
     rows = v == null ? [] : [{ calc: v }];
     $('rlist').innerHTML = v == null ? '<div class="empty">Type a sum: 1250*12 · (3+4)^2 · 15% * 200 · sqrt(2) · pi*2</div>'
       : `<div class="row calc cur" data-r="0"><span class="k t">=</span><span class="n big">${calcText(v)}</span><span class="m">Enter copies it</span></div>`;
+    return;
+  }
+  if (pq.mode === 'alarm') {
+    const a = pq.alarm;
+    $('rh').textContent = a.kind === 'alarm' ? 'ALARM' : 'TIMER'; $('rmeta').textContent = '';
+    rows = [{ alarm: a }];
+    $('rlist').innerHTML = `<div class="row tmrow cur" data-r="0"><span class="k t">${a.kind === 'alarm' ? '⏰' : '⏱'}</span><span class="n">${esc(alarmText(a))}</span><span class="m">Enter sets it</span></div>`;
     return;
   }
   if (pq.mode === 'cmd') {
@@ -2151,6 +2161,7 @@ async function voiceAct(said) {
   if (armed && RE_YES.test(low)) { const c = COMMANDS.find(x => x.key === armed); if (c && await runCmd(c)) resetAll(); return; }
   if (RE_NO.test(low)) { armed = null; if (hasQuery()) resetAll(); return; }
   const parsed = parseQuery(t);
+  if (parsed.mode === 'alarm') { if (await setAlarm(parsed.alarm)) resetAll(); return; }   // spoken: set it straight away
   if (parsed.only || parsed.nl) { setQuery(t); return; }                 // "check my email", "my meetings tomorrow"...
   for (const [re, key] of SPOKEN) if (re.test(low)) {
     const c = COMMANDS.find(x => x.key === key);
@@ -2867,6 +2878,158 @@ $('ejcard').addEventListener('click', e => {
   const el = $('ejcard'), d = el.dataset.drive; el.hidden = true;
   if (b.dataset.ejk !== 'close') ejectDrive(d, b.dataset.ejk === 'force');
 });
+// ---------------------------------------------------------------- timers and alarms
+// Typed or said: "set an alarm for 10 minutes", "timer 25m", "remind me in an hour to call Ali", "alarm at 7:30",
+// "wake me at 6 am tomorrow". Rust keeps them (they ring with Orbis in the tray, and survive a restart) and
+// rings: Windows' alarm sound, a notification with Stop / Snooze, and the card here. The clock opens the list.
+// A length of time ("10 minutes", "1h30m", "half an hour") in ms, or null when the words are not only that.
+function durMs(s) {
+  const W = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, fifteen: 15, twenty: 20, thirty: 30, forty: 40, 'forty-five': 45, fifty: 50, sixty: 60, ninety: 90 };
+  s = s.toLowerCase().replace(/half an? hour/g, '30 minutes').replace(/(\d+) and a half (hours?|minutes?)/g, '$1.5 $2').replace(/\band\b|,/g, ' ');
+  const re = /(\d+(?:\.\d+)?|[a-z-]+)\s*(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])/g;
+  let ms = 0, n = 0, rest = s, m;
+  while ((m = re.exec(s))) {
+    const v = /^\d/.test(m[1]) ? parseFloat(m[1]) : W[m[1]];
+    if (v == null) return null;
+    ms += v * ({ h: 3600e3, m: 60e3, s: 1e3 }[m[2][0]]); n++; rest = rest.replace(m[0], ' ');
+  }
+  return n && !rest.trim() && ms >= 1000 ? Math.round(ms) : null;
+}
+// A time of day ("7:30", "6 am", "18:00 tomorrow", "9 tonight") as the next time it comes, in ms, or null
+function atMs(s) {
+  const m = /^(\d{1,2})(?:[:.](\d{2}))?\s*(a\.?m\.?|p\.?m\.?)?\s*(today|tonight|tomorrow)?$/i.exec(s.trim());
+  if (!m) return null;
+  const h = +m[1], mi = m[2] ? +m[2] : 0, ap = m[3] ? m[3][0].toLowerCase() : '', day = (m[4] || '').toLowerCase();
+  if (h > 23 || mi > 59 || (ap && (h < 1 || h > 12))) return null;
+  // "7" could be morning or evening: whichever comes first ("tonight" means the evening)
+  const hours = ap ? [h % 12 + (ap === 'p' ? 12 : 0)] : h > 12 || h === 0 ? [h] : day === 'tonight' ? [h % 12 + 12] : [h % 12, h % 12 + 12];
+  const now = Date.now();
+  const at = hours.map(hh => {
+    const d = new Date(); d.setHours(hh, mi, 0, 0);
+    if (day === 'tomorrow') d.setDate(d.getDate() + 1); else if (d.getTime() <= now) d.setDate(d.getDate() + 1);
+    return d.getTime();
+  });
+  return Math.min(...at);
+}
+// The whole phrase -> { kind, due, label } or null (anything else is a search)
+function parseAlarm(raw) {
+  const orig = raw.trim().replace(/[.!?؟]+$/, '').replace(/^(orbis,?\s+)?(please\s+)?/i, ''), s = orig.toLowerCase();
+  let m = /^(?:set|start|make|create)?\s*(?:an?\s+|the\s+|me\s+an?\s+)?(alarm|timer|reminder|countdown)\s+(?:(for|in|at|after)\s+)?(.+)$/.exec(s)
+    || /^(remind me|wake me(?: up)?|ping me|alert me)\s+(in|at|after)\s+(.+)$/.exec(s);
+  let word, prep, rest;
+  if (m) [, word, prep, rest] = m;
+  else if ((m = /^(.+?)\s+(timer|alarm)$/.exec(s))) { rest = m[1]; word = m[2]; prep = ''; }   // "25 minute timer"
+  else return null;
+  prep = prep || '';
+  // the label comes after the time: "... 10 minutes to call Ali", "... at 7 called gym"
+  const tries = [[rest, '']];
+  for (const sep of rest.matchAll(/\s+(?:to|for|called|named|labell?ed|saying|about)\s+/g)) tries.unshift([rest.slice(0, sep.index), orig.slice(orig.length - (rest.length - sep.index - sep[0].length))]);
+  for (const [head, label] of tries.reverse()) {
+    const h = head.replace(/(\d)\s*(minute|hour|second)\b/, '$1 $2s').trim();   // "25 minute" timer
+    const atFirst = prep === 'at' || /:|\d\s*(a\.?m|p\.?m)|tonight|tomorrow/.test(h);
+    const d = atFirst ? null : durMs(h), t = d == null ? atMs(h) : null;
+    if (d != null && prep !== 'at') return { kind: 'timer', due: Date.now() + d, len: d, label: label.replace(/[.!?]+$/, '') };
+    if (t != null && !/^(in|after)$/.test(prep)) return { kind: 'alarm', due: t, label: label.replace(/[.!?]+$/, '') };
+  }
+  return null;
+}
+function fmtDur(ms) {
+  const t = Math.round(ms / 1000), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60;
+  return [h ? h + ' h' : '', m ? m + ' min' : '', s && !h ? s + ' s' : ''].filter(Boolean).join(' ') || '0 s';
+}
+function fmtWhen(due) {
+  const d = new Date(due), today = new Date(), tom = new Date(); tom.setDate(tom.getDate() + 1);
+  const same = (a, b) => a.toDateString() === b.toDateString();
+  return `${hm(d)} ${ampm(d)}${same(d, today) ? '' : same(d, tom) ? ' tomorrow' : ' ' + d.toLocaleDateString('en-GB', { weekday: 'long' })}`;
+}
+const alarmText = a => (a.kind === 'alarm' ? `Alarm at ${fmtWhen(a.due)}` : `Timer for ${fmtDur(a.len)} · rings at ${fmtWhen(a.due)}`) + (a.label ? ` · ${a.label}` : '');
+async function setAlarm(a) {
+  const due = a.kind === 'timer' ? Date.now() + a.len : a.due;   // a timer starts when it is set, not when it was typed
+  try { await invoke('timer_add', { kind: a.kind, label: a.label || '', due }); toast(alarmText({ ...a, due }).replace(/^Timer for/, 'Timer set:').replace(/^Alarm at/, 'Alarm set for')); return true; }
+  catch (e) { toast(String(e)); return false; }
+}
+let timers = [];
+const tmLeft = x => Math.max(0, x.due - Date.now());
+const tmClock = ms => { const t = Math.ceil(ms / 1000), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); };
+document.body.insertAdjacentHTML('beforeend', `<section class="tmpanel" id="tmpanel" hidden aria-label="Timers and alarms"></section>
+  <div class="tmring" id="tmring" role="alertdialog" aria-label="Alarm" hidden></div>`);
+document.querySelector('.status').insertAdjacentHTML('afterbegin','<button type="button" class="tmchip" id="tmchip" title="Timers and alarms" hidden></button>');
+function renderTimerChip() {
+  const el = $('tmchip'), next = timers.filter(x => !x.ringing).sort((a, b) => a.due - b.due)[0], ring = timers.some(x => x.ringing);
+  el.hidden = !next && !ring;
+  if (el.hidden) return;
+  el.classList.toggle('ringing', ring);
+  el.innerHTML = ring ? '⏰ RINGING' : `${next.kind === 'alarm' ? '⏰' : '⏱'} ${next.kind === 'alarm' && tmLeft(next) > 3600e3 ? hm(new Date(next.due)) + ' ' + ampm(new Date(next.due)) : tmClock(tmLeft(next))}${timers.length > 1 ? ` <small>+${timers.length - 1}</small>` : ''}`;
+}
+function renderTimers() {
+  renderTimerChip();
+  const p = $('tmpanel');
+  if (!p.hidden) {
+    const list = [...timers].sort((a, b) => a.due - b.due);
+    const rowOf = x => {
+      const len = x.due - x.set_at, left = tmLeft(x), pc = x.kind === 'timer' && len > 0 ? (1 - left / len) * 100 : 0;
+      return `<div class="tmitem${x.ringing ? ' ringing' : ''}" data-tm="${x.id}">
+        <span class="tmk">${x.kind === 'alarm' ? '⏰' : '⏱'}</span>
+        <span class="tmn"><b>${x.ringing ? 'RINGING' : x.kind === 'alarm' ? fmtWhen(x.due) : tmClock(left)}</b><small dir="auto">${esc(x.label || (x.kind === 'alarm' ? 'Alarm' : fmtDur(len) + ' timer'))}${x.kind === 'timer' && !x.ringing ? ' · rings at ' + fmtWhen(x.due) : x.kind === 'alarm' && !x.ringing ? ' · in ' + fmtDur(Math.ceil(left / 60e3) * 60e3) : ''}</small></span>
+        ${x.ringing ? '<button type="button" data-tmsnz>SNOOZE 5</button><button type="button" class="pri" data-tmstop>STOP</button>' : '<button type="button" class="tmx" data-tmstop aria-label="Cancel">×</button>'}
+        ${x.kind === 'timer' && !x.ringing ? `<i class="tmbar" style="width:${pc.toFixed(1)}%"></i>` : ''}</div>`;
+    };
+    p.innerHTML = `<div class="tmh"><b>TIMERS &amp; ALARMS</b><button type="button" class="tmx" data-tmclose aria-label="Close">×</button></div>
+      <div class="tmlist">${list.length ? list.map(rowOf).join('') : '<div class="tmempty">Nothing set. Type or say “alarm for 10 minutes” or “alarm at 7:30”.</div>'}</div>
+      <div class="tmquick">${[[1, '1 MIN'], [5, '5'], [10, '10'], [15, '15'], [25, '25'], [60, '1 H']].map(([m, l]) => `<button type="button" data-tmq="${m}">${l}</button>`).join('')}</div>
+      <form class="tmadd" id="tmadd"><input id="tmin" placeholder="10m · 1h30 · 7:30 am · 6 pm tomorrow" autocomplete="off" spellcheck="false"><input id="tmlabel" placeholder="Label (optional)" autocomplete="off" dir="auto"><button type="submit">SET</button></form>`;
+  }
+  const r = $('tmring'), ringing = timers.filter(x => x.ringing);
+  r.hidden = !ringing.length || saverOn;
+  if (!r.hidden) {
+    const x = ringing[0];
+    r.innerHTML = `<div class="tmrh">${x.kind === 'alarm' ? 'ALARM' : 'TIME’S UP'}${ringing.length > 1 ? ` · ${ringing.length - 1} more` : ''}</div>
+      <div class="tmrt">${x.kind === 'alarm' ? fmtWhen(x.due).replace(/ tomorrow| \w+day$/, '') : fmtDur(x.due - x.set_at)}</div>
+      ${x.label ? `<div class="tmrl" dir="auto">${esc(x.label)}</div>` : ''}
+      <div class="tmrb"><button type="button" data-tmsnz="${x.id}">SNOOZE 5 MIN</button><button type="button" class="pri" data-tmstop="${x.id}">STOP</button></div>`;
+  }
+}
+// typing in the panel's boxes must not be rebuilt under the cursor: only the countdowns change each second
+function tickTimers() {
+  renderTimerChip();
+  const p = $('tmpanel');
+  if (p.hidden || !timers.length) return;
+  if (p.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') {
+    p.querySelectorAll('[data-tm]').forEach(el => { const x = timers.find(t => t.id === +el.dataset.tm); if (x && x.kind === 'timer' && !x.ringing) el.querySelector('b').textContent = tmClock(tmLeft(x)); });
+    return;
+  }
+  renderTimers();
+}
+setInterval(tickTimers, 1000);
+async function loadTimers() { try { timers = await invoke('timers_list'); } catch { return; } renderTimers(); }
+loadTimers();
+listen('timers', e => { timers = e.payload || []; renderTimers(); });
+listen('timer-ring', () => loadTimers());
+function openTimers(on = $('tmpanel').hidden) { $('tmpanel').hidden = !on; renderTimers(); if (on) setTimeout(() => $('tmin') && $('tmin').focus(), 0); }
+$('tmchip').onclick = () => openTimers();
+$('clock').closest('.clock').addEventListener('click', () => openTimers());
+$('clock').closest('.clock').title = 'Timers and alarms';
+async function timerAnswer(e) {
+  const b = e.target.closest('[data-tmstop],[data-tmsnz],[data-tmq],[data-tmclose]'); if (!b) return;
+  const id = +(b.dataset.tmstop || b.dataset.tmsnz || (b.closest('[data-tm]') || {}).dataset?.tm);
+  if (b.dataset.tmclose != null) { openTimers(false); return; }
+  if (b.dataset.tmq) { await setAlarm({ kind: 'timer', len: +b.dataset.tmq * 60e3, label: ($('tmlabel') || {}).value || '' }); return; }
+  try { if (b.dataset.tmsnz != null) { await invoke('timer_snooze', { id, minutes: 5 }); toast('Snoozed for 5 minutes'); } else await invoke('timer_cancel', { id }); }
+  catch (err) { toast(String(err)); }
+}
+$('tmpanel').addEventListener('click', timerAnswer);
+$('tmring').addEventListener('click', timerAnswer);
+$('tmpanel').addEventListener('submit', async e => {
+  e.preventDefault();
+  const v = $('tmin').value.trim(), label = $('tmlabel').value.trim(); if (!v) return;
+  const d = durMs(v.replace(/^(\d+(?:\.\d+)?)$/, '$1 minutes').replace(/^(\d+)h(\d+)$/i, '$1h $2m')), t = d == null ? atMs(v) : null;
+  if (d == null && t == null) { toast('Try 10m, 1h30, 90 seconds, 7:30 am or 6 pm tomorrow'); return; }
+  if (await setAlarm(d != null ? { kind: 'timer', len: d, label } : { kind: 'alarm', due: t, label })) { $('tmin').value = ''; $('tmlabel').value = ''; }
+});
+addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !$('tmpanel').hidden) { openTimers(false); e.stopPropagation(); }
+  if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 't') { e.preventDefault(); openTimers(); }
+}, true);
 // ---------------------------------------------------------------- live activity
 // What is being done to files right now, on every data drive (on the map or not). While something runs, a
 // slim bar at the bottom says what and how fast: the busiest operation, its files a second, each drive's
