@@ -82,7 +82,7 @@ button{font:inherit;color:inherit}
 .xhead button.on{color:var(--acc)}
 .xhead .r{justify-content:flex-end}
 .xpane.grid .xhead{display:none}
-.xscroll{overflow:auto;min-height:0;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.xscroll{grid-row:2;overflow:auto;min-height:0;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 .xspace{position:relative}
 .xrows{position:absolute;left:0;right:0;top:0}
 .xrow{display:grid;grid-template-columns:minmax(200px,1fr) 150px 120px 90px;align-items:center;height:var(--row);margin:0 6px;padding:0 8px 0 6px;border-radius:6px;cursor:default}
