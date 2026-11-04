@@ -619,10 +619,10 @@ body.saver .tmpanel,body.saver .tmring{display:none!important}
 .dock .tbi svg{width:28px;height:28px;transition:transform .15s ease}
 .dock .tbi:hover svg{transform:translateY(-2px)}
 .dock .tbn.acc{background:var(--acc);color:var(--bg)}
-/* the bar across two screens: each screen's half reaches the edge at the seam between them */
+/* the bar across two screens: each screen's half reaches the edge at the seam between them (its border just past it) */
 .dock.span{transform:none;max-width:none}
-.dock.span.sr{left:auto;right:0;border-radius:16px 0 0 16px}
-.dock.span.sl{left:0;right:auto;border-radius:0 16px 16px 0}
+.dock.span.sr{left:auto;right:-2px;border-radius:16px 0 0 16px}
+.dock.span.sl{left:-2px;right:auto;border-radius:0 16px 16px 0}
 body.tbsl .news{bottom:100px}
 body.tbsl .keys{bottom:84px}
 body.companion.barhalf{padding-bottom:86px}
