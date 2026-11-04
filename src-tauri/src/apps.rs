@@ -222,6 +222,28 @@ impl Apps {
         out
     }
 
+    /// The Start-menu app a running window belongs to: by its app id, else by its program (Office's ids hold
+    /// the program's name, desktop apps' ids are often its path; a few well-known ones are named here).
+    pub fn for_window(&self, aumid: &str, exe: &str) -> Option<App> {
+        let list = self.list.read().unwrap();
+        let pins = self.pins.read().unwrap();
+        let base = exe.rsplit('\\').next().unwrap_or("").to_lowercase();
+        let known = match base.as_str() {
+            "explorer.exe" => "microsoft.windows.explorer",
+            "code.exe" => "microsoft.visualstudiocode",
+            "msedge.exe" => "msedge",
+            "chrome.exe" => "chrome",
+            "windowsterminal.exe" => "microsoft.windowsterminal_8wekyb3d8bbwe!app",
+            _ => "",
+        };
+        let aumid = aumid.to_lowercase();
+        let by = |f: &dyn Fn(&str) -> bool| list.iter().find(|a| f(&a.id.to_lowercase()));
+        let a = (!aumid.is_empty()).then(|| by(&|id| id == aumid)).flatten()
+            .or_else(|| (!known.is_empty()).then(|| by(&|id| id == known)).flatten())
+            .or_else(|| (base.len() > 5).then(|| by(&|id| id.ends_with(&format!("\\{base}")) || id.contains(&format!(".{base}")))).flatten())?;
+        Some(App { pinned: pins.contains(&a.id), ..a.clone() })
+    }
+
     /// Save an icon for every app that has none yet - one hidden PowerShell run for the batch.
     /// Apps without an icon get an empty file, so they are not asked again.
     pub fn fetch_icons(&self) {

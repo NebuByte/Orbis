@@ -934,16 +934,131 @@ async function ensureIcons(list) {
 }
 const iconHtml = a => { const u = iconThemed.get(themeKey + '|' + a.id); return u ? `<img class="aicon" src="${u}" alt="">` : `<span class="badge">${esc(initials(a.name))}</span>`; };
 
-// the five apps you use most (Windows' own record), on the left
-let dockApps = [];
-function renderDock() {
-  const item = a => `<button type="button" data-dock="${dockApps.indexOf(a)}" title="${esc(a.name)} · right-click to ${a.pinned ? 'unpin' : 'pin'}">${iconHtml(a)}<span dir="auto">${esc(a.name)}</span>${a.pinned ? '<i class="pin"></i>' : ''}</button>`;
-  const pins = dockApps.filter(a => a.pinned), most = dockApps.filter(a => !a.pinned);
-  $('dock').innerHTML = (pins.length ? '<div class="lbl">PINNED</div>' + pins.map(item).join('') : '')
-    + (most.length ? `<div class="lbl">${pins.length ? 'MOST USED' : 'APPS'}</div>` + most.map(item).join('') : '');
+// ---------------------------------------------------------------- the taskbar
+// A floating bar at the bottom, like Windows' taskbar: your pinned apps and the ones you use most, then every
+// app with a window open, then each folder open in Explorer. Real icons in their own colours; a line under an
+// app that is running (long under the one in front); a red count or dot when a window wants attention (a chat
+// app's new message), with a bubble above it saying what. Click: to the front, or down when it is already in
+// front; an app with several windows goes through them, and hovering lists them. Shift+click or middle-click:
+// a new window. Right-click: new window, pin, close. Rust (taskbar.rs) follows Windows' own taskbar messages.
+let dockApps = [], tbWins = [], tbItems = [], tbFolders = [];
+const tbIcon = new Map();                       // program path or shell:AppsFolder\<id> -> PNG ('' when none)
+const tbKeyOf = w => w.aumid ? 'shell:AppsFolder\\' + w.aumid : w.exe;
+const unread = w => { const m = /^\((\d{1,4})\+?\)|\((\d{1,4})\+?\)\s*$/.exec(w.title); return m ? +(m[1] || m[2]) : 0; };
+function tbBuild() {
+  const items = dockApps.map(a => ({ key: 'app:' + a.id, app: a, wins: [] })), folders = [];
+  for (const w of tbWins) {
+    if (w.folder) { folders.push({ key: 'dir:' + w.hwnd, folder: w.folder, wins: [w] }); continue; }
+    let it = (w.app_id && items.find(i => i.app && i.app.id === w.app_id)) || items.find(i => !w.app_id && i.group === w.group);
+    if (!it) { it = { key: 'grp:' + (w.app_id || w.group), group: w.group, app: w.app_id ? { id: w.app_id, name: w.name, pinned: w.pinned } : null, name: w.name, wins: [] }; items.push(it); }
+    it.wins.push(w);
+  }
+  tbItems = items; tbFolders = folders;
 }
-$('dock').onclick = e => { const d = e.target.closest('[data-dock]'); if (d) launch(dockApps[+d.dataset.dock]); };
-$('dock').addEventListener('contextmenu', e => { const d = e.target.closest('[data-dock]'); if (!d) return; e.preventDefault(); togglePin(dockApps[+d.dataset.dock]); });
+const tbFind = key => tbItems.find(i => i.key === key) || tbFolders.find(i => i.key === key);
+const tbName = it => it.folder ? it.folder.split('\\').filter(Boolean).pop() || it.folder : (it.app ? it.app.name : it.name);
+function tbIconHtml(it) {
+  const raw = it.app && iconRaw.get(it.app.id), w = it.wins[0], live = w && tbIcon.get(tbKeyOf(w));
+  const src = raw || live;
+  return src ? `<img src="${src}" alt="">` : `<span class="tbb">${esc(initials(tbName(it)))}</span>`;
+}
+function renderDock() {
+  tbBuild();
+  const btn = it => {
+    const n = it.wins.reduce((s, w) => s + unread(w), 0), flash = it.wins.some(w => w.flashing), act = it.wins.some(w => w.active);
+    const cls = ['tbi', it.wins.length ? 'run' : '', act ? 'front' : '', flash ? 'flash' : '', it.wins.length > 1 ? 'many' : ''].filter(Boolean).join(' ');
+    const tip = tbName(it) + (it.wins.length === 1 ? ' · ' + it.wins[0].title : it.wins.length > 1 ? ` · ${it.wins.length} windows` : '');
+    return `<button type="button" class="${cls}" data-tb="${esc(it.key)}" title="${esc(tip)}" aria-label="${esc(tip)}">${tbIconHtml(it)}${n ? `<b class="tbn">${n > 99 ? '99+' : n}</b>` : flash ? '<b class="tbn dot"></b>' : ''}<i class="tbline"></i></button>`;
+  };
+  const folder = it => `<button type="button" class="tbf${it.wins[0].active ? ' front' : ''}" data-tb="${esc(it.key)}" title="${esc(it.folder)}"><svg width="16" height="14" viewBox="0 0 16 14" aria-hidden="true"><path d="M1 2.5A1.5 1.5 0 0 1 2.5 1h3.4l1.6 1.8h6A1.5 1.5 0 0 1 15 4.3v7.2A1.5 1.5 0 0 1 13.5 13h-11A1.5 1.5 0 0 1 1 11.5z" fill="#f2c55c"/><path d="M1 5h14v6.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 11.5z" fill="#ffd66e"/></svg><span dir="auto">${esc(tbName(it))}</span><i class="tbline"></i></button>`;
+  const fixed = tbItems.filter(i => i.key.startsWith('app:')), others = tbItems.filter(i => !i.key.startsWith('app:'));
+  $('dock').innerHTML = fixed.map(btn).join('') + (others.length ? '<i class="tbsep"></i>' + others.map(btn).join('') : '')
+    + (tbFolders.length ? '<i class="tbsep"></i>' + tbFolders.map(folder).join('') : '');
+  // icons of apps the Start menu doesn't have: from the program itself
+  const want = [...new Set(tbWins.filter(w => !(w.app_id && iconRaw.get(w.app_id))).map(tbKeyOf))].filter(k => k && !tbIcon.has(k));
+  if (want.length) { want.forEach(k => tbIcon.set(k, '')); invoke('taskbar_icons', { keys: want }).then(m => { for (const k in m) tbIcon.set(k, m[k]); renderDock(); }).catch(() => {}); }
+  const ids = [...new Set(tbItems.filter(i => i.app && !iconRaw.has(i.app.id)).map(i => i.app))];
+  if (ids.length) ensureIcons(ids).then(renderDock);
+  if (!$('tbpop').hidden && tbPopFor) tbShowPop(tbPopFor, true);
+}
+async function tbActivate(w, toggle = true) { try { await invoke('taskbar_activate', { hwnd: w.hwnd, toggle }); } catch (e) { toast(String(e)); } }
+async function tbNew(it) {
+  if (it.app && !it.folder) { launch(it.app); return; }
+  const w = it.wins[0]; if (!w) return;
+  try { await invoke('taskbar_new', { exe: w.exe, aumid: w.aumid, folder: it.folder || '' }); toast(`New ${tbName(it)} window`); } catch (e) { toast(String(e)); }
+}
+function tbClick(it, e) {
+  if (e.shiftKey || e.button === 1) { tbNew(it); return; }
+  if (!it.wins.length) { launch(it.app); return; }
+  if (it.wins.length === 1) { tbActivate(it.wins[0]); return; }
+  const i = it.wins.findIndex(w => w.active);                 // several: the next one each click
+  tbActivate(it.wins[i < 0 ? 0 : (i + 1) % it.wins.length], false);
+}
+document.body.insertAdjacentHTML('beforeend', `<div class="tbpop" id="tbpop" hidden></div><div class="tbmenu" id="tbmenu" role="menu" hidden></div><div class="tbnote" id="tbnote" role="status" hidden></div>`);
+let tbPopFor = null, tbPopT = 0, tbHideT = 0;
+const tbAnchor = (el, box) => { const r = el.getBoundingClientRect(), w = box.offsetWidth; box.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px'; box.style.bottom = (innerHeight - r.top + 8) + 'px'; };
+function tbShowPop(key, refresh) {
+  const it = tbFind(key), el = $('dock').querySelector(`[data-tb="${CSS.escape(key)}"]`), p = $('tbpop');
+  if (!it || !el || !it.wins.length) { p.hidden = true; tbPopFor = null; return; }
+  tbPopFor = key;
+  p.innerHTML = `<div class="tbph">${esc(tbName(it))}</div>` + it.wins.map(w => `<div class="tbpw${w.active ? ' front' : ''}${w.flashing ? ' flash' : ''}" data-hw="${w.hwnd}"><span dir="auto">${esc(w.title)}</span>${w.minimized ? '<small>minimised</small>' : ''}<button type="button" data-hwx="${w.hwnd}" aria-label="Close ${esc(w.title)}">×</button></div>`).join('');
+  p.hidden = false; if (!refresh) tbAnchor(el, p); else tbAnchor(el, p);
+}
+$('dock').addEventListener('mouseover', e => {
+  const b = e.target.closest('[data-tb]'); clearTimeout(tbHideT);
+  if (!b) return;
+  if (tbPopFor === b.dataset.tb) return;
+  clearTimeout(tbPopT); tbPopT = setTimeout(() => tbShowPop(b.dataset.tb), $('tbpop').hidden ? 450 : 60);
+});
+const tbLeave = () => { clearTimeout(tbPopT); tbHideT = setTimeout(() => { $('tbpop').hidden = true; tbPopFor = null; }, 300); };
+$('dock').addEventListener('mouseleave', tbLeave);
+$('tbpop').addEventListener('mouseenter', () => clearTimeout(tbHideT));
+$('tbpop').addEventListener('mouseleave', tbLeave);
+$('tbpop').addEventListener('click', e => {
+  const x = e.target.closest('[data-hwx]'); if (x) { invoke('taskbar_close', { hwnd: +x.dataset.hwx }); return; }
+  const r = e.target.closest('[data-hw]'); if (r) tbActivate({ hwnd: +r.dataset.hw }, false);
+});
+$('dock').addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });   // no autoscroll
+$('dock').addEventListener('auxclick', e => { const b = e.target.closest('[data-tb]'); if (b && e.button === 1) tbClick(tbFind(b.dataset.tb), e); });
+$('dock').onclick = e => { const b = e.target.closest('[data-tb]'); if (b) { const it = tbFind(b.dataset.tb); if (it) tbClick(it, e); } };
+$('dock').addEventListener('contextmenu', e => {
+  const b = e.target.closest('[data-tb]'); if (!b) return; e.preventDefault();
+  const it = tbFind(b.dataset.tb); if (!it) return;
+  const m = $('tbmenu'), n = it.wins.length, pinnable = it.app && !it.folder;
+  m.innerHTML = `<div class="tbmh">${esc(tbName(it))}</div>
+    ${!it.folder || n ? `<button type="button" data-tm="new">New window</button>` : ''}
+    ${pinnable ? `<button type="button" data-tm="pin">${it.app.pinned ? 'Unpin from the bar' : 'Pin to the bar'}</button>` : ''}
+    ${it.folder ? `<button type="button" data-tm="copy">Copy the path</button>` : ''}
+    ${n ? `<button type="button" data-tm="close">${n > 1 ? `Close all ${n} windows` : 'Close window'}</button>` : ''}`;
+  m.dataset.key = it.key; m.hidden = false; tbAnchor(b, m); $('tbpop').hidden = true; tbPopFor = null;
+});
+$('tbmenu').addEventListener('click', e => {
+  const b = e.target.closest('[data-tm]'), m = $('tbmenu'); if (!b) return;
+  const it = tbFind(m.dataset.key); m.hidden = true; if (!it) return;
+  const k = b.dataset.tm;
+  if (k === 'new') tbNew(it);
+  else if (k === 'pin') togglePin(it.app);
+  else if (k === 'close') it.wins.forEach(w => invoke('taskbar_close', { hwnd: w.hwnd }));
+  else if (k === 'copy') navigator.clipboard.writeText(it.folder).then(() => toast('Path copied'));
+});
+addEventListener('mousedown', e => { if (!e.target.closest('#tbmenu')) $('tbmenu').hidden = true; }, true);
+// a window starts flashing (a new message, a finished download...): a bubble above its app for a few seconds
+let tbNoteT = 0;
+function tbNotify(w) {
+  const it = tbItems.find(i => i.wins.includes(w)) || tbFolders.find(i => i.wins.includes(w)); if (!it) return;
+  const el = $('dock').querySelector(`[data-tb="${CSS.escape(it.key)}"]`), n = $('tbnote'); if (!el) return;
+  n.innerHTML = `<b>${esc(tbName(it))}</b><span dir="auto">${esc(w.title)}</span>`; n.dataset.hw = w.hwnd; n.hidden = false; tbAnchor(el, n);
+  clearTimeout(tbNoteT); tbNoteT = setTimeout(() => n.hidden = true, 6000);
+}
+$('tbnote').onclick = () => { $('tbnote').hidden = true; tbActivate({ hwnd: +$('tbnote').dataset.hw }, false); };
+function tbSet(list) {
+  const was = new Map(tbWins.map(w => [w.hwnd, w]));
+  tbWins = list || [];
+  renderDock();
+  for (const w of tbWins) { const o = was.get(w.hwnd); if ((w.flashing && !(o && o.flashing)) || (o && unread(w) > unread(o))) { tbNotify(w); break; } }
+}
+listen('taskbar', e => tbSet(e.payload));
+invoke('taskbar_list').then(tbSet).catch(() => {});
 async function togglePin(a) {
   try { await invoke('pin_app', { id: a.id, on: !a.pinned }); toast(a.pinned ? `Unpinned ${a.name}` : `Pinned ${a.name}`); await loadDock(); if (hasQuery()) runQuery($('q').value); }
   catch (e) { toast(String(e)); }
