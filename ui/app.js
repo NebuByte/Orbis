@@ -951,23 +951,59 @@ const iconHtml = a => { const u = iconThemed.get(themeKey + '|' + a.id); return 
 // app's new message), with a bubble above it saying what. Click: to the front, or down when it is already in
 // front; an app with several windows goes through them, and hovering lists them. Shift+click or middle-click:
 // a new window. Right-click: new window, pin, close. Rust (taskbar.rs) follows Windows' own taskbar messages.
-let dockApps = [], tbWins = [], tbItems = [], tbFolders = [];
+let dockApps = [], tbWins = [], tbItems = [], tbFolders = [], tbTools = [];
 const tbIcon = new Map();                       // program path or shell:AppsFolder\<id> -> PNG ('' when none)
 const tbKeyOf = w => w.aumid ? 'shell:AppsFolder\\' + w.aumid : w.exe;
 const unread = w => { const m = /^\((\d{1,4})\+?\)|\((\d{1,4})\+?\)\s*$/.exec(w.title); return m ? +(m[1] || m[2]) : 0; };
+// the essentials at the very left, always there: Orbis Explorer, Downloads, timers, Settings, Task Manager.
+// Their windows gather under them (Orbis Explorer's windows, Settings, Task Manager) instead of further along.
+const tbFolderSvg = inner => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6.5A2 2 0 0 1 4 4.5h5l2 2.2h9A2 2 0 0 1 22 8.7V18a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z" fill="#f2b84b"/><path d="M2 9.5h20V18a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z" fill="#ffd66e"/>${inner}</svg>`;
+let tbDownloadsDir = null;
+async function tbDownloads() {
+  if (tbDownloadsDir == null) { try { const p = await invoke('fs_places'); tbDownloadsDir = ((p.folders || []).find(f => f[0] === 'Downloads') || [])[1] || ''; } catch { tbDownloadsDir = ''; } }
+  return tbDownloadsDir;
+}
+const tbOpen = p => p.catch(e => toast(String(e)));
+const TB_TOOLS = [
+  { key: 'tool:explorer', name: 'Orbis Explorer', svg: tbFolderSvg('<ellipse cx="12" cy="14.7" rx="6" ry="2.3" fill="none" stroke="#2f7fd8" stroke-width="1.4" transform="rotate(-16 12 14.7)"/><circle cx="12" cy="14.7" r="2" fill="#2f7fd8"/>'),
+    match: w => /\\orbis\.exe$/i.test(w.exe) && /(^| - )Orbis Explorer$/.test(w.title), open: () => tbOpen(invoke('explorer_open', { path: '' })) },
+  { key: 'tool:downloads', name: 'Downloads', svg: tbFolderSvg('<path d="M12 10.6v6m-2.8-2.8 2.8 2.8 2.8-2.8" fill="none" stroke="#1f7ae0" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>'),
+    open: async () => tbOpen(invoke('explorer_open', { path: await tbDownloads() })) },
+  { key: 'tool:timers', name: 'Timers & alarms', newLabel: 'Open timers', svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.4 6.4 7.2 3.8M19.6 6.4l-2.8-2.6M7.2 20.6l1.4-1.5M16.8 20.6l-1.4-1.5" stroke="#e5484d" stroke-width="1.9" stroke-linecap="round"/><circle cx="12" cy="13" r="7.4" fill="#fff" stroke="#e5484d" stroke-width="1.8"/><path d="M12 8.7V13l2.9 1.8" fill="none" stroke="#2b2b2b" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    open: () => openTimers() },
+  { key: 'tool:settings', name: 'Settings', icon: 'shell:AppsFolder\\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel',
+    svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7" fill="none" stroke="#8a8f98" stroke-width="3.2" stroke-dasharray="3 2.4"/><circle cx="12" cy="12" r="3.4" fill="#8a8f98"/></svg>',
+    match: w => /immersivecontrolpanel/i.test(w.aumid) || /\\SystemSettings\.exe$/i.test(w.exe), open: () => tbOpen(invoke('run_command', { name: 'settings' })) },
+  { key: 'tool:taskmgr', name: 'Task Manager', icon: 'C:\\Windows\\System32\\Taskmgr.exe',
+    svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" fill="#2f7fd8"/><path d="M5.5 14h3l1.6-4 2.6 7 1.8-4.5h4" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    match: w => /\\taskmgr\.exe$/i.test(w.exe), open: () => tbOpen(invoke('run_command', { name: 'taskmgr' })) },
+];
+// the timers' state for their button (the timers section loads further down; until then, none)
+function tbTimerState() { let t = []; try { t = timers; } catch {} return { n: t.length, ring: t.some(x => x.ringing), next: t.filter(x => !x.ringing).sort((a, b) => a.due - b.due)[0] }; }
+const tbTimerTip = s => 'Timers & alarms' + (s.ring ? ' · RINGING' : s.next ? ` · ${s.next.kind === 'alarm' ? 'alarm at ' + fmtWhen(s.next.due) : tmClock(tmLeft(s.next)) + ' left'}${s.n > 1 ? ` (+${s.n - 1})` : ''}` : ' (Ctrl+T)');
+let tbTmSig = '';
+function tbTimersMark() {
+  const s = tbTimerState(), sig = s.n + '|' + s.ring;
+  if (sig !== tbTmSig) { renderDock(); return; }
+  const b = $('dock').querySelector('[data-tb="tool:timers"]'); if (b) b.title = tbTimerTip(s);
+}
 function tbBuild() {
+  const tools = TB_TOOLS.map(t => ({ key: t.key, tool: t, name: t.name, wins: [] }));
   const items = dockApps.map(a => ({ key: 'app:' + a.id, app: a, wins: [] })), folders = [];
   for (const w of tbWins) {
+    const tl = tools.find(t => t.tool.match && t.tool.match(w));
+    if (tl) { tl.wins.push(w); continue; }
     if (w.folder) { folders.push({ key: 'dir:' + w.hwnd, folder: w.folder, wins: [w] }); continue; }
     let it = (w.app_id && items.find(i => i.app && i.app.id === w.app_id)) || items.find(i => !w.app_id && i.group === w.group);
     if (!it) { it = { key: 'grp:' + (w.app_id || w.group), group: w.group, app: w.app_id ? { id: w.app_id, name: w.name, pinned: w.pinned } : null, name: w.name, wins: [] }; items.push(it); }
     it.wins.push(w);
   }
-  tbItems = items; tbFolders = folders;
+  tbTools = tools; tbItems = items; tbFolders = folders;
 }
-const tbFind = key => tbItems.find(i => i.key === key) || tbFolders.find(i => i.key === key);
+const tbFind = key => tbTools.find(i => i.key === key) || tbItems.find(i => i.key === key) || tbFolders.find(i => i.key === key);
 const tbName = it => it.folder ? it.folder.split('\\').filter(Boolean).pop() || it.folder : (it.app ? it.app.name : it.name);
 function tbIconHtml(it) {
+  if (it.tool) { const live = it.tool.icon && tbIcon.get(it.tool.icon); return live ? `<img src="${live}" alt="">` : it.tool.svg; }
   const raw = it.app && iconRaw.get(it.app.id), w = it.wins[0], live = w && tbIcon.get(tbKeyOf(w));
   const src = raw || live;
   return src ? `<img src="${src}" alt="">` : `<span class="tbb">${esc(initials(tbName(it)))}</span>`;
@@ -975,17 +1011,23 @@ function tbIconHtml(it) {
 function renderDock() {
   tbBuild();
   const btn = it => {
-    const n = it.wins.reduce((s, w) => s + unread(w), 0), flash = it.wins.some(w => w.flashing), act = it.wins.some(w => w.active);
-    const cls = ['tbi', it.wins.length ? 'run' : '', act ? 'front' : '', flash ? 'flash' : '', it.wins.length > 1 ? 'many' : ''].filter(Boolean).join(' ');
-    const tip = tbName(it) + (it.wins.length === 1 ? ' · ' + it.wins[0].title : it.wins.length > 1 ? ` · ${it.wins.length} windows` : '');
-    return `<button type="button" class="${cls}" data-tb="${esc(it.key)}" title="${esc(tip)}" aria-label="${esc(tip)}">${tbIconHtml(it)}${n ? `<b class="tbn">${n > 99 ? '99+' : n}</b>` : flash ? '<b class="tbn dot"></b>' : ''}<i class="tbline"></i></button>`;
+    const n = it.wins.reduce((s, w) => s + unread(w), 0), act = it.wins.some(w => w.active);
+    let flash = it.wins.some(w => w.flashing), on = it.wins.length > 0, extra = '';
+    let tip = tbName(it) + (it.wins.length === 1 ? ' · ' + it.wins[0].title : it.wins.length > 1 ? ` · ${it.wins.length} windows` : '');
+    if (it.key === 'tool:timers') {                             // a count while timers run; it shakes while one rings
+      const s = tbTimerState(); tbTmSig = s.n + '|' + s.ring;
+      flash = s.ring; on = s.n > 0; tip = tbTimerTip(s);
+      if (s.n && !s.ring) extra = `<b class="tbn acc">${s.n}</b>`;
+    }
+    const cls = ['tbi', on ? 'run' : '', act ? 'front' : '', flash ? 'flash' : '', it.wins.length > 1 ? 'many' : ''].filter(Boolean).join(' ');
+    return `<button type="button" class="${cls}" data-tb="${esc(it.key)}" title="${esc(tip)}" aria-label="${esc(tip)}">${tbIconHtml(it)}${n ? `<b class="tbn">${n > 99 ? '99+' : n}</b>` : flash ? '<b class="tbn dot"></b>' : extra}<i class="tbline"></i></button>`;
   };
   const folder = it => `<button type="button" class="tbf${it.wins[0].active ? ' front' : ''}" data-tb="${esc(it.key)}" title="${esc(it.folder)}"><svg width="16" height="14" viewBox="0 0 16 14" aria-hidden="true"><path d="M1 2.5A1.5 1.5 0 0 1 2.5 1h3.4l1.6 1.8h6A1.5 1.5 0 0 1 15 4.3v7.2A1.5 1.5 0 0 1 13.5 13h-11A1.5 1.5 0 0 1 1 11.5z" fill="#f2c55c"/><path d="M1 5h14v6.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 11.5z" fill="#ffd66e"/></svg><span dir="auto">${esc(tbName(it))}</span><i class="tbline"></i></button>`;
   const fixed = tbItems.filter(i => i.key.startsWith('app:')), others = tbItems.filter(i => !i.key.startsWith('app:'));
-  $('dock').innerHTML = fixed.map(btn).join('') + (others.length ? '<i class="tbsep"></i>' + others.map(btn).join('') : '')
+  $('dock').innerHTML = '<span class="tbtools">' + tbTools.map(btn).join('') + '</span><i class="tbsep"></i>' + fixed.map(btn).join('') + (others.length ? '<i class="tbsep"></i>' + others.map(btn).join('') : '')
     + (tbFolders.length ? '<i class="tbsep"></i>' + tbFolders.map(folder).join('') : '');
   // icons of apps the Start menu doesn't have: from the program itself
-  const want = [...new Set(tbWins.filter(w => !(w.app_id && iconRaw.get(w.app_id))).map(tbKeyOf))].filter(k => k && !tbIcon.has(k));
+  const want = [...new Set([...TB_TOOLS.map(t => t.icon), ...tbWins.filter(w => !(w.app_id && iconRaw.get(w.app_id))).map(tbKeyOf)])].filter(k => k && !tbIcon.has(k));
   if (want.length) { want.forEach(k => tbIcon.set(k, '')); invoke('taskbar_icons', { keys: want }).then(m => { for (const k in m) tbIcon.set(k, m[k]); renderDock(); }).catch(() => {}); }
   const ids = [...new Set(tbItems.filter(i => i.app && !iconRaw.has(i.app.id)).map(i => i.app))];
   if (ids.length) ensureIcons(ids).then(renderDock);
@@ -993,13 +1035,14 @@ function renderDock() {
 }
 async function tbActivate(w, toggle = true) { try { await invoke('taskbar_activate', { hwnd: w.hwnd, toggle }); } catch (e) { toast(String(e)); } }
 async function tbNew(it) {
+  if (it.tool) { it.tool.open(); return; }
   if (it.app && !it.folder) { launch(it.app); return; }
   const w = it.wins[0]; if (!w) return;
   try { await invoke('taskbar_new', { exe: w.exe, aumid: w.aumid, folder: it.folder || '' }); toast(`New ${tbName(it)} window`); } catch (e) { toast(String(e)); }
 }
 function tbClick(it, e) {
   if (e.shiftKey || e.button === 1) { tbNew(it); return; }
-  if (!it.wins.length) { launch(it.app); return; }
+  if (!it.wins.length) { it.tool ? it.tool.open() : launch(it.app); return; }
   if (it.wins.length === 1) { tbActivate(it.wins[0]); return; }
   const i = it.wins.findIndex(w => w.active);                 // several: the next one each click
   tbActivate(it.wins[i < 0 ? 0 : (i + 1) % it.wins.length], false);
@@ -1036,7 +1079,7 @@ $('dock').addEventListener('contextmenu', e => {
   const it = tbFind(b.dataset.tb); if (!it) return;
   const m = $('tbmenu'), n = it.wins.length, pinnable = it.app && !it.folder;
   m.innerHTML = `<div class="tbmh">${esc(tbName(it))}</div>
-    ${!it.folder || n ? `<button type="button" data-tm="new">New window</button>` : ''}
+    ${!it.folder || n ? `<button type="button" data-tm="new">${it.tool && it.tool.newLabel || 'New window'}</button>` : ''}
     ${pinnable ? `<button type="button" data-tm="pin">${it.app.pinned ? 'Unpin from the bar' : 'Pin to the bar'}</button>` : ''}
     ${it.folder ? `<button type="button" data-tm="copy">Copy the path</button>` : ''}
     ${n ? `<button type="button" data-tm="close">${n > 1 ? `Close all ${n} windows` : 'Close window'}</button>` : ''}`;
@@ -1055,7 +1098,7 @@ addEventListener('mousedown', e => { if (!e.target.closest('#tbmenu')) $('tbmenu
 // a window starts flashing (a new message, a finished download...): a bubble above its app for a few seconds
 let tbNoteT = 0;
 function tbNotify(w) {
-  const it = tbItems.find(i => i.wins.includes(w)) || tbFolders.find(i => i.wins.includes(w)); if (!it) return;
+  const it = tbTools.find(i => i.wins.includes(w)) || tbItems.find(i => i.wins.includes(w)) || tbFolders.find(i => i.wins.includes(w)); if (!it) return;
   const el = $('dock').querySelector(`[data-tb="${CSS.escape(it.key)}"]`), n = $('tbnote'); if (!el) return;
   n.innerHTML = `<b>${esc(tbName(it))}</b><span dir="auto">${esc(w.title)}</span>`; n.dataset.hw = w.hwnd; n.hidden = false; tbAnchor(el, n);
   clearTimeout(tbNoteT); tbNoteT = setTimeout(() => n.hidden = true, 6000);
@@ -3082,6 +3125,7 @@ document.querySelector('.status').insertAdjacentHTML('afterbegin','<button type=
 function renderTimerChip() {
   const el = $('tmchip'), next = timers.filter(x => !x.ringing).sort((a, b) => a.due - b.due)[0], ring = timers.some(x => x.ringing);
   el.hidden = !next && !ring;
+  tbTimersMark();
   if (el.hidden) return;
   el.classList.toggle('ringing', ring);
   el.innerHTML = ring ? '⏰ RINGING' : `${next.kind === 'alarm' ? '⏰' : '⏱'} ${next.kind === 'alarm' && tmLeft(next) > 3600e3 ? hm(new Date(next.due)) + ' ' + ampm(new Date(next.due)) : tmClock(tmLeft(next))}${timers.length > 1 ? ` <small>+${timers.length - 1}</small>` : ''}`;
