@@ -3,7 +3,8 @@
   "description": "Orbis main window and its views on other screens: core APIs (events) plus the app's own commands",
   "windows": [
     "main",
-    "companion-*"
+    "companion-*",
+    "explorer-*"
   ],
   "permissions": [
     "core:default",

@@ -361,7 +361,7 @@ function calc(expr) {
 const calcText = v => Math.abs(v) >= 1e15 || (v && Math.abs(v) < 1e-6) ? v.toExponential(6) : (+v.toPrecision(12)).toLocaleString('en-US', { maximumFractionDigits: 10 });
 // "> command": the same fixed list Rust accepts, plus theme switching
 const COMMANDS = [
-  ['settings', 'Settings'], ['wifi', 'Wi-Fi'], ['bluetooth', 'Bluetooth'], ['display', 'Display'], ['sound', 'Sound'],
+  ['explorer', 'Orbis Explorer'], ['timers', 'Timers & alarms'], ['settings', 'Settings'], ['wifi', 'Wi-Fi'], ['bluetooth', 'Bluetooth'], ['display', 'Display'], ['sound', 'Sound'],
   ['updates', 'Windows Update'], ['apps', 'Installed apps'], ['storage', 'Storage'], ['power', 'Power & sleep'],
   ['taskmgr', 'Task Manager'], ['control', 'Control Panel'], ['terminal', 'Terminal'], ['recycle', 'Recycle Bin'],
   ['downloads', 'Downloads'], ['documents', 'Documents'], ['reindex', 'Re-scan drives'], ['reclaim', 'Reclaim space'], ['lock', 'Lock with Orbis'],
@@ -381,6 +381,8 @@ function matchCommands(t) {
 let armed = null;   // a command waiting for its second Enter (sleep, restart, shut down, sign out)
 async function runCmd(c) {
   if (c.key === 'reclaim') { openReclaim(); return true; }
+  if (c.key === 'explorer') { invoke('explorer_open', { path: '' }).catch(e => toast(String(e))); return true; }
+  if (c.key === 'timers') { openTimers(true); return true; }
   if (c.key === 'workspaces') { openWs(); return true; }
   if (c.ws) { try { const n = await invoke('open_workspace', { name: c.ws }); toast(`Opened ${c.ws} · ${n} item${n === 1 ? '' : 's'}`); } catch (e) { toast(String(e)); } return true; }
   if (c.key.startsWith('theme ')) { applyTheme(c.key.slice(6), true); toast(c.label); return true; }
@@ -599,7 +601,15 @@ function resetAll() {
   dropExtras([]); decideLead(); renderAll(); litVer++; fitAll();
 }
 const target = h => h.node ? { id: h.node.id } : { path: h.path };
-async function act(cmd, h) { try { await invoke(cmd, target(h)); } catch (e) { toast(String(e)); } }
+async function act(cmd, h) {
+  // folders open in Orbis Explorer, and FOLDER shows a file there, selected (a file inside an archive: Windows)
+  const path = h.node ? pathOf(chainOf(h.node)) : h.path, dir = h.node && (h.node.kind === K.DIR || h.node.kind === K.DRIVE);
+  try {
+    if (path && !inArc(path) && cmd === 'open_item' && dir) { await invoke('explorer_open', { path }); return; }
+    if (path && !inArc(path) && cmd === 'reveal_item' && path.includes('\\')) { await invoke('explorer_open', { path: placeOf(path) || path, select: fileName(path) }); return; }
+    await invoke(cmd, target(h));
+  } catch (e) { toast(String(e)); }
+}
 async function launch(a) {
   try { await invoke('launch_app', { id: a.id, name: a.name }); toast(`Launching ${a.name}`); loadDock(); }
   catch (e) { toast(String(e)); }

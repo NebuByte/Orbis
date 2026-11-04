@@ -635,3 +635,5 @@ body.saver .tmpanel,body.saver .tmring{display:none!important}
 .toast{bottom:84px}
 @media (max-width:1050px){.dock{display:flex;max-width:calc(100% - 40px)}}
 body.saver .tbpop,body.saver .tbmenu,body.saver .tbnote{display:none!important}
+/* the live activity bar sits above the taskbar, not on it */
+.lva{bottom:76px}
