@@ -1032,7 +1032,15 @@ function renderDock() {
   const ids = [...new Set(tbItems.filter(i => i.app && !iconRaw.has(i.app.id)).map(i => i.app))];
   if (ids.length) ensureIcons(ids).then(renderDock);
   if (!$('tbpop').hidden && tbPopFor) tbShowPop(tbPopFor, true);
+  tbRoom();
 }
+// a narrow window: the bar reaches under the search box, so the box (and its results) sit above the bar
+function tbRoom() {
+  const d = $('dock'), s = document.querySelector('.search'); if (!d || !s) return;
+  const dr = d.getBoundingClientRect(), sr = s.getBoundingClientRect();
+  document.body.classList.toggle('tbup', dr.width > 0 && dr.right > innerWidth - 24 - sr.width - 14);
+}
+addEventListener('resize', tbRoom);
 async function tbActivate(w, toggle = true) { try { await invoke('taskbar_activate', { hwnd: w.hwnd, toggle }); } catch (e) { toast(String(e)); } }
 async function tbNew(it) {
   if (it.tool) { it.tool.open(); return; }

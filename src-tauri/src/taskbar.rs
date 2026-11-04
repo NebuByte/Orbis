@@ -67,14 +67,14 @@ pub fn windows_now() -> Vec<Win> {
             .filter_map(|w| {
                 let mut pid = 0u32;
                 GetWindowThreadProcessId(w, Some(&mut pid));
-                if pid == me {
-                    return None; // Orbis itself
-                }
-                let exe = exes.entry(pid).or_insert_with(|| exe_of(pid)).clone();
-                let aumid = aumid_of(w);
                 let mut t = [0u16; 512];
                 let n = GetWindowTextW(w, &mut t);
                 let title = String::from_utf16_lossy(&t[..n.max(0) as usize]);
+                if pid == me && !title.ends_with("Orbis Explorer") {
+                    return None; // Orbis itself (its Explorer windows stay: they gather under Orbis Explorer's button)
+                }
+                let exe = exes.entry(pid).or_insert_with(|| exe_of(pid)).clone();
+                let aumid = aumid_of(w);
                 let group = if !aumid.is_empty() { aumid.to_lowercase() } else { exe.to_lowercase() };
                 let v = w.0 as isize;
                 let app = APP.get().and_then(|a| a.try_state::<crate::apps::Apps>()).and_then(|s| s.for_window(&aumid, &exe));
