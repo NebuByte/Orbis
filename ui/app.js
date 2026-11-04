@@ -1055,7 +1055,7 @@ function tbClick(it, e) {
   const i = it.wins.findIndex(w => w.active);                 // several: the next one each click
   tbActivate(it.wins[i < 0 ? 0 : (i + 1) % it.wins.length], false);
 }
-document.body.insertAdjacentHTML('beforeend', `<div class="tbpop" id="tbpop" hidden></div><div class="tbmenu" id="tbmenu" role="menu" hidden></div><div class="tbnote" id="tbnote" role="status" hidden></div>`);
+document.body.insertAdjacentHTML('beforeend', `<div class="tbpop" id="tbpop" hidden></div><div class="tbmenu" id="tbmenu" role="menu" hidden></div>`);
 let tbPopFor = null, tbPopT = 0, tbHideT = 0;
 const tbAnchor = (el, box) => { const r = el.getBoundingClientRect(), w = box.offsetWidth; box.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px'; box.style.bottom = (innerHeight - r.top + 8) + 'px'; };
 function tbShowPop(key, refresh) {
@@ -1103,20 +1103,10 @@ $('tbmenu').addEventListener('click', e => {
   else if (k === 'copy') navigator.clipboard.writeText(it.folder).then(() => toast('Path copied'));
 });
 addEventListener('mousedown', e => { if (!e.target.closest('#tbmenu')) $('tbmenu').hidden = true; }, true);
-// a window starts flashing (a new message, a finished download...): a bubble above its app for a few seconds
-let tbNoteT = 0;
-function tbNotify(w) {
-  const it = tbTools.find(i => i.wins.includes(w)) || tbItems.find(i => i.wins.includes(w)) || tbFolders.find(i => i.wins.includes(w)); if (!it) return;
-  const el = $('dock').querySelector(`[data-tb="${CSS.escape(it.key)}"]`), n = $('tbnote'); if (!el) return;
-  n.innerHTML = `<b>${esc(tbName(it))}</b><span dir="auto">${esc(w.title)}</span>`; n.dataset.hw = w.hwnd; n.hidden = false; tbAnchor(el, n);
-  clearTimeout(tbNoteT); tbNoteT = setTimeout(() => n.hidden = true, 6000);
-}
-$('tbnote').onclick = () => { $('tbnote').hidden = true; tbActivate({ hwnd: +$('tbnote').dataset.hw }, false); };
+// a window that wants attention shows it on its button only: the count or dot, and the button shakes
 function tbSet(list) {
-  const was = new Map(tbWins.map(w => [w.hwnd, w]));
   tbWins = list || [];
   renderDock();
-  for (const w of tbWins) { const o = was.get(w.hwnd); if ((w.flashing && !(o && o.flashing)) || (o && unread(w) > unread(o))) { tbNotify(w); break; } }
 }
 listen('taskbar', e => tbSet(e.payload));
 invoke('taskbar_list').then(tbSet).catch(() => {});
