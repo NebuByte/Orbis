@@ -425,11 +425,18 @@ fn refit(w: &WebviewWindow) {
         if !w.is_fullscreen().unwrap_or(false) {
             return;
         }
-        let Ok(Some(m)) = w.current_monitor() else { return };
-        let s = *m.size();
-        let _ = w.set_size(tauri::PhysicalSize::new(s.width, s.height.saturating_sub(1)));
-        std::thread::sleep(std::time::Duration::from_millis(60));
-        let _ = w.set_size(tauri::PhysicalSize::new(s.width, s.height));
+        let (Ok(Some(m)), Ok(h)) = (w.current_monitor(), w.hwnd()) else { return };
+        // the screen's exact place and size, straight to Windows (Tauri's set_size would put the window back
+        // where it last was as a normal window, half off the screen)
+        let (p, s) = (*m.position(), *m.size());
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER};
+        let hwnd = windows::Win32::Foundation::HWND(h.0 as *mut _);
+        let f = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE;
+        unsafe {
+            let _ = SetWindowPos(hwnd, None, p.x, p.y, s.width as i32, s.height as i32 - 1, f);
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            let _ = SetWindowPos(hwnd, None, p.x, p.y, s.width as i32, s.height as i32, f);
+        }
     });
 }
 /// the page saw it doesn't fill the full screen window: fit it again
