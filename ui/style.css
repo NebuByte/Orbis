@@ -482,8 +482,8 @@ body.saver,body.saver *{cursor:none!important}
 .scr.main{cursor:default;color:var(--bg);background-color:var(--acc);box-shadow:0 0 18px color-mix(in srgb,var(--acc) 40%,transparent)}
 .scr.main span,.scr.main small{color:var(--bg);opacity:.8}
 .scrsum{text-align:center;margin:0 0 4px;font:12px var(--f-ui);color:var(--ink)}
-/* other screens show Orbis's stats and apps: the main screen leaves them out */
-body.others .data,body.others .dock{display:none}
+/* other screens show Orbis's stats: the main screen leaves them out (the taskbar stays) */
+body.others .data{display:none}
 /* exact text inside documents: the line around the match, the match marked */
 .row .s.ex{font:11px/1.4 var(--f-mono);opacity:.85}
 .row .s.ex mark{background:color-mix(in srgb,var(--acc) 30%,transparent);color:var(--lit);border-radius:3px;padding:0 2px}
