@@ -1189,7 +1189,19 @@ setInterval(() => { if (!document.hidden) refreshStatus(); }, 15000);
 
 // ---------------------------------------------------------------- window, popover, keys
 let kiosk = true;
-function renderWin() { $('win').textContent = kiosk ? 'WINDOW' : 'FULL SCREEN'; document.body.classList.toggle('windowed', !kiosk); }
+function renderWin() { $('win').textContent = kiosk ? 'WINDOW' : 'FULL SCREEN'; document.body.classList.toggle('windowed', !kiosk); fitCheck(); }
+// full screen but the page is shorter or narrower than the screen (a black strip at the bottom): ask for a refit,
+// a few times at most
+let fitTries = 0, fitT = 0;
+function fitCheck() {
+  clearTimeout(fitT);
+  fitT = setTimeout(() => {
+    if (!kiosk || document.hidden || fitTries >= 3) return;
+    if (Math.abs(innerHeight - screen.height) > 2 || Math.abs(innerWidth - screen.width) > 2) { fitTries++; invoke('refit_window').catch(() => {}); }
+    else fitTries = 0;
+  }, 900);
+}
+addEventListener('resize', fitCheck);
 $('wmin').onclick = () => invoke('win_minimize');
 $('wmax').onclick = () => invoke('win_toggle_maximize');
 $('wclose').onclick = () => invoke('win_hide');
