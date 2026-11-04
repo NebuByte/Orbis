@@ -1024,8 +1024,9 @@ function renderDock() {
   };
   const folder = it => `<button type="button" class="tbf${it.wins[0].active ? ' front' : ''}" data-tb="${esc(it.key)}" title="${esc(it.folder)}"><svg width="16" height="14" viewBox="0 0 16 14" aria-hidden="true"><path d="M1 2.5A1.5 1.5 0 0 1 2.5 1h3.4l1.6 1.8h6A1.5 1.5 0 0 1 15 4.3v7.2A1.5 1.5 0 0 1 13.5 13h-11A1.5 1.5 0 0 1 1 11.5z" fill="#f2c55c"/><path d="M1 5h14v6.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 11.5z" fill="#ffd66e"/></svg><span dir="auto">${esc(tbName(it))}</span><i class="tbline"></i></button>`;
   const fixed = tbItems.filter(i => i.key.startsWith('app:')), others = tbItems.filter(i => !i.key.startsWith('app:'));
-  $('dock').innerHTML = '<span class="tbtools">' + tbTools.map(btn).join('') + '</span><i class="tbsep"></i>' + fixed.map(btn).join('') + (others.length ? '<i class="tbsep"></i>' + others.map(btn).join('') : '')
-    + (tbFolders.length ? '<i class="tbsep"></i>' + tbFolders.map(folder).join('') : '');
+  const node = f => it => ({ h: f(it), k: it.key });
+  tbLay([...tbTools.map(node(btn)), TB_SEP, ...fixed.map(node(btn)), ...(others.length ? [TB_SEP, ...others.map(node(btn))] : []),
+    ...(tbFolders.length ? [TB_SEP, ...tbFolders.map(node(folder))] : [])]);
   // icons of apps the Start menu doesn't have: from the program itself
   const want = [...new Set([...TB_TOOLS.map(t => t.icon), ...tbWins.filter(w => !(w.app_id && iconRaw.get(w.app_id))).map(tbKeyOf)])].filter(k => k && !tbIcon.has(k));
   if (want.length) { want.forEach(k => tbIcon.set(k, '')); invoke('taskbar_icons', { keys: want }).then(m => { for (const k in m) tbIcon.set(k, m[k]); renderDock(); }).catch(() => {}); }
@@ -1034,6 +1035,66 @@ function renderDock() {
   if (!$('tbpop').hidden && tbPopFor) tbShowPop(tbPopFor, true);
   tbRoom();
 }
+// ---- one bar across two screens: with Orbis full screen here and its other-screen view right beside it,
+// the bar is one long bar centred on the seam between the screens. This page draws its half up to the
+// screen's edge and sends the rest to the other screen, which shows it and sends its clicks back here.
+const TB_SEP = { h: '<i class="tbsep"></i>' };
+const tbGeo = new Map();                        // the other screens' views: label -> {x, y, w, h}
+let tbSent = '', tbRT = 0;
+function tbNeighbour() {
+  try { if (!kiosk || saverOn || !document.body.classList.contains('others')) return null; } catch { return null; }
+  const x0 = screenX, x1 = screenX + innerWidth, y0 = screenY, y1 = screenY + innerHeight;
+  let left = null;
+  for (const [label, g] of tbGeo) {
+    if (g.y >= y1 || g.y + g.h <= y0) continue;              // beside this screen, not above or below it
+    if (Math.abs(g.x - x1) <= 4) return { label, side: 'right' };
+    if (Math.abs(g.x + g.w - x0) <= 4) left = left || { label, side: 'left' };
+  }
+  return left;
+}
+function tbLay(nodes) {
+  const d = $('dock'), nb = tbNeighbour();
+  d.classList.remove('span', 'sl', 'sr');
+  d.innerHTML = nodes.map(n => n.h).join('');
+  let far = [];
+  if (nb) {                                                    // split where half the bar's length falls
+    const ws = [...d.children].map(c => c.offsetWidth + 3), total = ws.reduce((a, b) => a + b, 0);
+    let k = 0, acc = 0;
+    while (k < ws.length && acc + ws[k] / 2 < total / 2) acc += ws[k++];
+    const trim = a => { while (a[0] === TB_SEP) a.shift(); while (a[a.length - 1] === TB_SEP) a.pop(); return a; };
+    const first = trim(nodes.slice(0, k)), second = trim(nodes.slice(k));
+    const mine = nb.side === 'right' ? first : second;
+    far = nb.side === 'right' ? second : first;
+    if (far.length) { d.innerHTML = mine.map(n => n.h).join(''); d.classList.add('span', nb.side === 'right' ? 'sr' : 'sl'); }
+  }
+  document.body.classList.toggle('tbsl', d.classList.contains('sl'));
+  tbSend(nb, far);
+}
+function tbSend(nb, far) {
+  const items = {};
+  for (const n of far) {
+    const it = n.k && tbFind(n.k); if (!it) continue;
+    items[n.k] = { name: tbName(it), menu: tbMenu(it), wins: it.wins.map(w => ({ hwnd: w.hwnd, title: w.title, active: w.active, minimized: w.minimized, flashing: w.flashing })) };
+  }
+  const on = !!(nb && far.length);
+  const p = { label: on ? nb.label : null, side: on ? (nb.side === 'right' ? 'left' : 'right') : '', html: on ? far.map(n => n.h).join('') : '', items };
+  const sig = JSON.stringify(p);
+  if (sig === tbSent) return;
+  tbSent = sig;
+  window.__TAURI__.event.emit('bar-half', p).catch(() => {});
+}
+listen('bar-geo', e => { const g = e.payload; if (!g || !g.label) return; g.gone ? tbGeo.delete(g.label) : tbGeo.set(g.label, g); renderDock(); });
+listen('bar-do', e => {                                         // a click on the other screen's half
+  const a = e.payload || {}, it = a.key ? tbFind(a.key) : null;
+  if (a.act === 'click' && it) tbClick(it, { shiftKey: !!a.shift, button: a.button || 0 });
+  else if (a.act === 'menu' && it) tbDo(it, a.k);
+  else if (a.act === 'win') tbActivate({ hwnd: a.hwnd }, false);
+  else if (a.act === 'close') invoke('taskbar_close', { hwnd: a.hwnd });
+});
+const tbAsk = () => { tbGeo.clear(); window.__TAURI__.event.emit('bar-ask').catch(() => {}); renderDock(); };
+listen('others', () => setTimeout(tbAsk, 0));                  // after the page has noted the other screens
+setTimeout(tbAsk, 600);
+addEventListener('resize', () => { clearTimeout(tbRT); tbRT = setTimeout(renderDock, 250); });
 // a narrow window: the bar reaches under the search box, so the box (and its results) sit above the bar
 function tbRoom() {
   const d = $('dock'), s = document.querySelector('.search'); if (!d || !s) return;
@@ -1085,23 +1146,28 @@ $('dock').onclick = e => { const b = e.target.closest('[data-tb]'); if (b) { con
 $('dock').addEventListener('contextmenu', e => {
   const b = e.target.closest('[data-tb]'); if (!b) return; e.preventDefault();
   const it = tbFind(b.dataset.tb); if (!it) return;
-  const m = $('tbmenu'), n = it.wins.length, pinnable = it.app && !it.folder;
-  m.innerHTML = `<div class="tbmh">${esc(tbName(it))}</div>
-    ${!it.folder || n ? `<button type="button" data-tm="new">${it.tool && it.tool.newLabel || 'New window'}</button>` : ''}
-    ${pinnable ? `<button type="button" data-tm="pin">${it.app.pinned ? 'Unpin from the bar' : 'Pin to the bar'}</button>` : ''}
-    ${it.folder ? `<button type="button" data-tm="copy">Copy the path</button>` : ''}
-    ${n ? `<button type="button" data-tm="close">${n > 1 ? `Close all ${n} windows` : 'Close window'}</button>` : ''}`;
+  const m = $('tbmenu');
+  m.innerHTML = `<div class="tbmh">${esc(tbName(it))}</div>` + tbMenu(it).map(([k, l]) => `<button type="button" data-tm="${k}">${esc(l)}</button>`).join('');
   m.dataset.key = it.key; m.hidden = false; tbAnchor(b, m); $('tbpop').hidden = true; tbPopFor = null;
 });
+function tbMenu(it) {
+  const n = it.wins.length, out = [];
+  if (!it.folder || n) out.push(['new', it.tool && it.tool.newLabel || 'New window']);
+  if (it.app && !it.folder) out.push(['pin', it.app.pinned ? 'Unpin from the bar' : 'Pin to the bar']);
+  if (it.folder) out.push(['copy', 'Copy the path']);
+  if (n) out.push(['close', n > 1 ? `Close all ${n} windows` : 'Close window']);
+  return out;
+}
 $('tbmenu').addEventListener('click', e => {
   const b = e.target.closest('[data-tm]'), m = $('tbmenu'); if (!b) return;
-  const it = tbFind(m.dataset.key); m.hidden = true; if (!it) return;
-  const k = b.dataset.tm;
+  const it = tbFind(m.dataset.key); m.hidden = true; if (it) tbDo(it, b.dataset.tm);
+});
+function tbDo(it, k) {
   if (k === 'new') tbNew(it);
   else if (k === 'pin') togglePin(it.app);
   else if (k === 'close') it.wins.forEach(w => invoke('taskbar_close', { hwnd: w.hwnd }));
-  else if (k === 'copy') navigator.clipboard.writeText(it.folder).then(() => toast('Path copied'));
-});
+  else if (k === 'copy') navigator.clipboard.writeText(it.folder).then(() => toast('Path copied')).catch(() => {});
+}
 addEventListener('mousedown', e => { if (!e.target.closest('#tbmenu')) $('tbmenu').hidden = true; }, true);
 // a window that wants attention shows it on its button only: the count or dot, and the button shakes
 function tbSet(list) {
@@ -1179,7 +1245,7 @@ setInterval(() => { if (!document.hidden) refreshStatus(); }, 15000);
 
 // ---------------------------------------------------------------- window, popover, keys
 let kiosk = true;
-function renderWin() { $('win').textContent = kiosk ? 'WINDOW' : 'FULL SCREEN'; document.body.classList.toggle('windowed', !kiosk); fitCheck(); }
+function renderWin() { $('win').textContent = kiosk ? 'WINDOW' : 'FULL SCREEN'; document.body.classList.toggle('windowed', !kiosk); fitCheck(); renderDock(); }
 // full screen but the page is shorter or narrower than the screen (a black strip at the bottom): ask for a refit,
 // a few times at most
 let fitTries = 0, fitT = 0;
@@ -2902,6 +2968,7 @@ function setSaver(on) {
   if (on === saverOn) return;
   saverOn = on;
   document.body.classList.toggle('saver', on); $('saver').hidden = !on;
+  renderDock();                                                // the other screen's half of the bar goes too
   clearInterval(svTick); svKey = '';
   if (on) {
     if (hasQuery() || sel) resetAll();

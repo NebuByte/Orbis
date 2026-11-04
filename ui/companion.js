@@ -406,6 +406,61 @@ addEventListener('keydown', e => { if (!saverOn && e.key.length === 1 && !e.ctrl
 listen('icons-ready', () => { iconRaw.clear(); iconThemed.clear(); loadApps(); });
 listen('apps-changed', () => loadApps());
 
+// ---------------------------------------------------------------- the bar across both screens
+// With Orbis full screen on the screen beside this one, its taskbar is one long bar across both: the main
+// screen sends the part that falls on this screen, and this page sends the clicks back (the main screen
+// does everything: launching, bringing windows up, the menus' actions).
+const myLabel = window.__TAURI__.webviewWindow.getCurrentWebviewWindow().label;
+document.body.insertAdjacentHTML('beforeend', '<nav class="dock span" id="dock" aria-label="Taskbar"></nav><div class="tbpop" id="tbpop" hidden></div><div class="tbmenu" id="tbmenu" role="menu" hidden></div>');
+let half = { items: {} }, geoT = 0, popFor = null, popT = 0, hideT = 0;
+const sendGeo = () => window.__TAURI__.event.emit('bar-geo', { label: myLabel, x: screenX, y: screenY, w: innerWidth, h: innerHeight }).catch(() => {});
+const barDo = a => window.__TAURI__.event.emit('bar-do', a).catch(() => {});
+listen('bar-ask', sendGeo);
+addEventListener('resize', () => { clearTimeout(geoT); geoT = setTimeout(sendGeo, 300); });
+setTimeout(sendGeo, 300);
+listen('bar-half', e => {
+  const p = e.payload || {}, d = $('dock'), on = p.label === myLabel && !!p.html;
+  half = on ? p : { items: {} };
+  d.innerHTML = on ? p.html : '';
+  d.classList.toggle('sl', on && p.side === 'left'); d.classList.toggle('sr', on && p.side === 'right');
+  document.body.classList.toggle('barhalf', on);
+  if (!on) { $('tbpop').hidden = true; $('tbmenu').hidden = true; popFor = null; }
+  else if (popFor) showPop(popFor);
+});
+const anchor = (el, box) => { const r = el.getBoundingClientRect(), w = box.offsetWidth; box.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px'; box.style.bottom = (innerHeight - r.top + 8) + 'px'; };
+const tbEl = key => $('dock').querySelector(`[data-tb="${CSS.escape(key)}"]`);
+function showPop(key) {
+  const it = half.items[key], el = tbEl(key), p = $('tbpop');
+  if (!it || !el || !it.wins.length) { p.hidden = true; popFor = null; return; }
+  popFor = key;
+  p.innerHTML = `<div class="tbph">${esc(it.name)}</div>` + it.wins.map(w => `<div class="tbpw${w.active ? ' front' : ''}${w.flashing ? ' flash' : ''}" data-hw="${w.hwnd}"><span dir="auto">${esc(w.title)}</span>${w.minimized ? '<small>minimised</small>' : ''}<button type="button" data-hwx="${w.hwnd}" aria-label="Close ${esc(w.title)}">×</button></div>`).join('');
+  p.hidden = false; anchor(el, p);
+}
+$('dock').addEventListener('mouseover', e => {
+  const b = e.target.closest('[data-tb]'); clearTimeout(hideT);
+  if (!b || popFor === b.dataset.tb) return;
+  clearTimeout(popT); popT = setTimeout(() => showPop(b.dataset.tb), $('tbpop').hidden ? 450 : 60);
+});
+const popLeave = () => { clearTimeout(popT); hideT = setTimeout(() => { $('tbpop').hidden = true; popFor = null; }, 300); };
+$('dock').addEventListener('mouseleave', popLeave);
+$('tbpop').addEventListener('mouseenter', () => clearTimeout(hideT));
+$('tbpop').addEventListener('mouseleave', popLeave);
+$('tbpop').addEventListener('click', e => {
+  const x = e.target.closest('[data-hwx]'); if (x) { barDo({ act: 'close', hwnd: +x.dataset.hwx }); return; }
+  const r = e.target.closest('[data-hw]'); if (r) barDo({ act: 'win', hwnd: +r.dataset.hw });
+});
+$('dock').addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });
+$('dock').addEventListener('auxclick', e => { const b = e.target.closest('[data-tb]'); if (b && e.button === 1) barDo({ act: 'click', key: b.dataset.tb, button: 1 }); });
+$('dock').addEventListener('click', e => { const b = e.target.closest('[data-tb]'); if (b) barDo({ act: 'click', key: b.dataset.tb, shift: e.shiftKey }); });
+$('dock').addEventListener('contextmenu', e => {
+  const b = e.target.closest('[data-tb]'), it = b && half.items[b.dataset.tb]; if (!it) return;
+  const m = $('tbmenu');
+  m.innerHTML = `<div class="tbmh">${esc(it.name)}</div>` + it.menu.map(([k, l]) => `<button type="button" data-tm="${esc(k)}">${esc(l)}</button>`).join('');
+  m.dataset.key = b.dataset.tb; m.hidden = false; anchor(b, m); $('tbpop').hidden = true; popFor = null;
+});
+$('tbmenu').addEventListener('click', e => { const b = e.target.closest('[data-tm]'), m = $('tbmenu'); if (!b) return; m.hidden = true; barDo({ act: 'menu', key: m.dataset.key, k: b.dataset.tm }); });
+addEventListener('mousedown', e => { if (!e.target.closest('#tbmenu')) $('tbmenu').hidden = true; }, true);
+
 paintSky(); loadStatus(); loadApps(); tickClock(); tickStats(); refreshToday();
 setInterval(tickClock, 1000);
 setInterval(tickStats, 2000);
