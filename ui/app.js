@@ -951,7 +951,11 @@ const iconHtml = a => { const u = iconThemed.get(themeKey + '|' + a.id); return 
 // app's new message), with a bubble above it saying what. Click: to the front, or down when it is already in
 // front; an app with several windows goes through them, and hovering lists them. Shift+click or middle-click:
 // a new window. Right-click: new window, pin, close. Rust (taskbar.rs) follows Windows' own taskbar messages.
-let dockApps = [], tbWins = [], tbItems = [], tbFolders = [], tbTools = [];
+let dockApps = [], tbWins = [], tbItems = [], tbFolders = [], tbTools = [], tbWinPins = 0;
+const tbSame = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+const tbWinPin = a => { const i = dockApps.indexOf(a); return i >= 0 && i < tbWinPins; };
+// a pinned app's icon key: its program when Windows pinned a program's path, else its Start-menu entry
+const tbAppKey = id => /^[a-z]:\\/i.test(id) ? id : 'shell:AppsFolder\\' + id;
 const tbIcon = new Map();                       // program path or shell:AppsFolder\<id> -> PNG ('' when none)
 const tbKeyOf = w => w.aumid ? 'shell:AppsFolder\\' + w.aumid : w.exe;
 const unread = w => { const m = /^\((\d{1,4})\+?\)|\((\d{1,4})\+?\)\s*$/.exec(w.title); return m ? +(m[1] || m[2]) : 0; };
@@ -994,7 +998,9 @@ function tbBuild() {
     const tl = tools.find(t => t.tool.match && t.tool.match(w));
     if (tl) { tl.wins.push(w); continue; }
     if (w.folder) { folders.push({ key: 'dir:' + w.hwnd, folder: w.folder, wins: [w] }); continue; }
-    let it = (w.app_id && items.find(i => i.app && i.app.id === w.app_id)) || items.find(i => !w.app_id && i.group === w.group);
+    // its app by the Start menu's id, else a pin whose id is the window's own app id or program
+    let it = (w.app_id && items.find(i => i.app && tbSame(i.app.id, w.app_id))) || items.find(i => i.app && (tbSame(i.app.id, w.aumid) || tbSame(i.app.id, w.exe)))
+      || items.find(i => !w.app_id && i.group === w.group);
     if (!it) { it = { key: 'grp:' + (w.app_id || w.group), group: w.group, app: w.app_id ? { id: w.app_id, name: w.name, pinned: w.pinned } : null, name: w.name, wins: [] }; items.push(it); }
     it.wins.push(w);
   }
@@ -1005,7 +1011,7 @@ const tbName = it => it.folder ? it.folder.split('\\').filter(Boolean).pop() || 
 function tbIconHtml(it) {
   if (it.tool) { const live = it.tool.icon && tbIcon.get(it.tool.icon); return live ? `<img src="${live}" alt="">` : it.tool.svg; }
   const raw = it.app && iconRaw.get(it.app.id), w = it.wins[0], live = w && tbIcon.get(tbKeyOf(w));
-  const src = raw || live;
+  const src = raw || live || (it.app && tbIcon.get(tbAppKey(it.app.id)));
   return src ? `<img src="${src}" alt="">` : `<span class="tbb">${esc(initials(tbName(it)))}</span>`;
 }
 function renderDock() {
@@ -1028,7 +1034,9 @@ function renderDock() {
   tbLay([...tbTools.map(node(btn)), TB_SEP, ...fixed.map(node(btn)), ...(others.length ? [TB_SEP, ...others.map(node(btn))] : []),
     ...(tbFolders.length ? [TB_SEP, ...tbFolders.map(node(folder))] : [])]);
   // icons of apps the Start menu doesn't have: from the program itself
-  const want = [...new Set([...TB_TOOLS.map(t => t.icon), ...tbWins.filter(w => !(w.app_id && iconRaw.get(w.app_id))).map(tbKeyOf)])].filter(k => k && !tbIcon.has(k));
+  // (and a pinned app's, from its Start-menu entry or program, when the saved icons have none)
+  const bare = tbItems.filter(i => i.app && iconRaw.has(i.app.id) && !iconRaw.get(i.app.id)).map(i => tbAppKey(i.app.id));
+  const want = [...new Set([...TB_TOOLS.map(t => t.icon), ...tbWins.filter(w => !(w.app_id && iconRaw.get(w.app_id))).map(tbKeyOf), ...bare])].filter(k => k && !tbIcon.has(k));
   if (want.length) { want.forEach(k => tbIcon.set(k, '')); invoke('taskbar_icons', { keys: want }).then(m => { for (const k in m) tbIcon.set(k, m[k]); renderDock(); }).catch(() => {}); }
   const ids = [...new Set(tbItems.filter(i => i.app && !iconRaw.has(i.app.id)).map(i => i.app))];
   if (ids.length) ensureIcons(ids).then(renderDock);
@@ -1153,7 +1161,7 @@ $('dock').addEventListener('contextmenu', e => {
 function tbMenu(it) {
   const n = it.wins.length, out = [];
   if (!it.folder || n) out.push(['new', it.tool && it.tool.newLabel || 'New window']);
-  if (it.app && !it.folder) out.push(['pin', it.app.pinned ? 'Unpin from the bar' : 'Pin to the bar']);
+  if (it.app && !it.folder && !tbWinPin(it.app)) out.push(['pin', it.app.pinned ? 'Unpin from the bar' : 'Pin to the bar']);   // Windows' pins: from Windows' taskbar
   if (it.folder) out.push(['copy', 'Copy the path']);
   if (n) out.push(['close', n > 1 ? `Close all ${n} windows` : 'Close window']);
   return out;
@@ -1181,11 +1189,23 @@ async function togglePin(a) {
   catch (e) { toast(String(e)); }
 }
 addEventListener('contextmenu', e => e.preventDefault());   // no browser menu anywhere in Orbis
+// the bar's apps are the ones pinned to Windows' own taskbar, in its order (then any pinned in Orbis); when
+// Windows' taskbar can't be read, Orbis's pins and the apps you use most, as before
 async function loadDock() {
-  try { dockApps = await invoke('apps_top', { n: 5 }); } catch { return; }   // apps not read yet
+  try {
+    const [list, n] = await invoke('bar_apps');
+    if (list.length) { dockApps = list; tbWinPins = n; }
+    else { dockApps = await invoke('apps_top', { n: 5 }); tbWinPins = 0; }
+  } catch { return; }   // apps not read yet
   renderDock();
   ensureIcons(dockApps).then(renderDock);
 }
+setInterval(loadDock, 120000);                  // pinned or unpinned on Windows' taskbar since
+// a bar longer than the window scrolls sideways with the wheel
+$('dock').addEventListener('wheel', e => {
+  const d = $('dock'); if (d.scrollWidth <= d.clientWidth + 1 || !e.deltaY) return;
+  d.scrollLeft += e.deltaY; e.preventDefault();
+}, { passive: false });
 listen('icons-ready', () => { iconRaw.clear(); iconThemed.clear(); loadDock(); if (apps.length) ensureIcons(apps).then(renderResults); });
 let st = null;
 // the dot by the clock: green while the search-by-meaning helper is loaded (it unloads itself after
@@ -1247,17 +1267,24 @@ setInterval(() => { if (!document.hidden) refreshStatus(); }, 15000);
 let kiosk = true;
 function renderWin() { $('win').textContent = kiosk ? 'WINDOW' : 'FULL SCREEN'; document.body.classList.toggle('windowed', !kiosk); fitCheck(); renderDock(); }
 // full screen but the page is shorter or narrower than the screen (a black strip at the bottom): ask for a refit,
-// a few times at most
-let fitTries = 0, fitT = 0;
+// three times in a row at most, then again after a pause. Checked on every resize, when Orbis comes back from the
+// tray or the screen saver (no resize then: going full screen while hidden left the page at the old size), and
+// every few seconds while full screen - the check is two numbers, so it costs nothing.
+let fitTries = 0, fitT = 0, fitPause = 0;
 function fitCheck() {
   clearTimeout(fitT);
   fitT = setTimeout(() => {
-    if (!kiosk || document.hidden || fitTries >= 3) return;
-    if (Math.abs(innerHeight - screen.height) > 2 || Math.abs(innerWidth - screen.width) > 2) { fitTries++; invoke('refit_window').catch(() => {}); }
-    else fitTries = 0;
+    if (!kiosk || document.hidden) return;
+    if (Math.abs(innerHeight - screen.height) <= 2 && Math.abs(innerWidth - screen.width) <= 2) { fitTries = 0; return; }
+    if (fitTries >= 3) { if (Date.now() < fitPause) return; fitTries = 0; }
+    if (++fitTries >= 3) fitPause = Date.now() + 15000;
+    invoke('refit_window').catch(() => {});
   }, 900);
 }
 addEventListener('resize', fitCheck);
+addEventListener('focus', fitCheck);
+document.addEventListener('visibilitychange', fitCheck);
+setInterval(() => { if (kiosk && !document.hidden) fitCheck(); }, 4000);
 $('wmin').onclick = () => invoke('win_minimize');
 $('wmax').onclick = () => invoke('win_toggle_maximize');
 $('wclose').onclick = () => invoke('win_hide');

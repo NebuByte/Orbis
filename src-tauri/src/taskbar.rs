@@ -234,6 +234,38 @@ pub async fn taskbar_icons(keys: Vec<String>) -> HashMap<String, String> {
     .await
     .unwrap_or_default()
 }
+/// The apps pinned to Windows' own taskbar, in its order: (name, app id). Read from the taskbar itself through UI
+/// Automation - each button is named "<app>[ - N running windows] pinned" and its automation id is "Appid: <id>",
+/// the same id the Start menu uses (or a program's path when the Start menu doesn't have it).
+pub fn windows_pins() -> Vec<(String, String)> {
+    use windows::Win32::System::Com::CLSCTX_INPROC_SERVER;
+    use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, TreeScope_Descendants, UIA_ClassNamePropertyId};
+    let mut out = Vec::new();
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let Ok(tray) = FindWindowW(windows::core::w!("Shell_TrayWnd"), PCWSTR::null()) else { return out };
+        let Ok(ua) = CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER) else { return out };
+        let Ok(root) = ua.ElementFromHandle(tray) else { return out };
+        let class = VARIANT::from(windows::core::BSTR::from("Taskbar.TaskListButtonAutomationPeer"));
+        let Ok(cond) = ua.CreatePropertyCondition(UIA_ClassNamePropertyId, &class) else { return out };
+        let Ok(all) = root.FindAll(TreeScope_Descendants, &cond) else { return out };
+        for i in 0..all.Length().unwrap_or(0) {
+            let Ok(e) = all.GetElement(i) else { continue };
+            let name = e.CurrentName().map(|s| s.to_string()).unwrap_or_default();
+            let aid = e.CurrentAutomationId().map(|s| s.to_string()).unwrap_or_default();
+            let (Some(name), Some(id)) = (name.strip_suffix(" pinned"), aid.strip_prefix("Appid: ")) else { continue };
+            let name = match name.rfind(" - ") {
+                Some(p) if name[p + 3..].contains("running window") => &name[..p],
+                _ => name,
+            };
+            if !id.is_empty() {
+                out.push((name.to_string(), id.to_string()));
+            }
+        }
+    }
+    out
+}
+
 /// The list now (the page asks once at start; after that "taskbar" events bring it).
 #[tauri::command]
 pub async fn taskbar_list() -> Vec<Win> {

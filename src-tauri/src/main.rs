@@ -1679,6 +1679,13 @@ fn apps_top(n: usize, a: State<apps::Apps>) -> Vec<apps::App> {
     a.top(n.clamp(1, 16))
 }
 
+/// The bar's apps: Windows' taskbar pins in its order, then Orbis's own pins; and how many are Windows'.
+#[tauri::command]
+async fn bar_apps(app: AppHandle) -> (Vec<apps::App>, usize) {
+    let win = tauri::async_runtime::spawn_blocking(taskbar::windows_pins).await.unwrap_or_default();
+    app.state::<apps::Apps>().bar(win)
+}
+
 /// Pin an app to the left list, or unpin it.
 #[tauri::command]
 fn pin_app(id: String, on: bool, a: State<apps::Apps>) {
@@ -1993,7 +2000,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             news::news, news::check_feed, news::open_link, preview::preview_text, preview::preview_office, folder_items, activity, reclaim_report, recycle_items, drag_out, answer,
             workspaces::workspaces, workspaces::save_workspace, workspaces::delete_workspace, workspaces::open_workspace, scope_options, check_folder, status, base_graph, search, describe, describe_warm, reindex_docs, details, open_item, reveal_item,
-            vscode_item, rebuild, apps_search, apps_top, app_icons, pin_app, run_command, set_autostart, launch_app, sys_stats, set_kiosk, refit_window, set_theme, quit_app, system_profile, install_engine, update_settings, exit_saver, start_saver, sky_span, drive_pending, drive_choose, drive_list, drive_set, drive_ejectable, drive_eject, timers::timers_list, timers::timer_add, timers::timer_cancel, timers::timer_snooze, taskbar::taskbar_list, taskbar::taskbar_icons, taskbar::taskbar_activate, taskbar::taskbar_close, taskbar::taskbar_new, explorer::explorer_open, explorer::explorer_win, explorer::fs_list, explorer::fs_places, explorer::fs_op, explorer::fs_open, explorer::fs_clip_set, explorer::fs_clip_get, explorer::fs_menu, explorer::fs_watch, media::now_playing, archives::archive_search, archives::inside_path, archives::archive_status,
+            vscode_item, rebuild, apps_search, apps_top, bar_apps, app_icons, pin_app, run_command, set_autostart, launch_app, sys_stats, set_kiosk, refit_window, set_theme, quit_app, system_profile, install_engine, update_settings, exit_saver, start_saver, sky_span, drive_pending, drive_choose, drive_list, drive_set, drive_ejectable, drive_eject, timers::timers_list, timers::timer_add, timers::timer_cancel, timers::timer_snooze, taskbar::taskbar_list, taskbar::taskbar_icons, taskbar::taskbar_activate, taskbar::taskbar_close, taskbar::taskbar_new, explorer::explorer_open, explorer::explorer_win, explorer::fs_list, explorer::fs_places, explorer::fs_op, explorer::fs_open, explorer::fs_clip_set, explorer::fs_clip_get, explorer::fs_menu, explorer::fs_watch, media::now_playing, archives::archive_search, archives::inside_path, archives::archive_status,
             faces::face_status, faces::face_setup, faces::face_people, faces::name_group, faces::hide_group, faces::not_this_face, faces::rename_person, faces::set_aliases, faces::face_names, faces::photos_of,
             voice::voice_status, voice::voice_hear, voice::voice_warm, voice::voice_install, companion::companion_type, companion::screens, companion::set_screens, companion::companion_off, fulltext::text_status, fulltext::exact_search, orbis_lock,
             win_minimize, win_toggle_maximize, win_hide

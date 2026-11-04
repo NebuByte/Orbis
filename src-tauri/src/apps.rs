@@ -222,6 +222,30 @@ impl Apps {
         out
     }
 
+    /// The bar's apps: the ones pinned to Windows' own taskbar (`win`, in its order), then the ones pinned in Orbis
+    /// that Windows' taskbar doesn't have; and how many came from Windows. A pin the Start menu doesn't know (a
+    /// program pinned straight from its folder) keeps Windows' name for it and its path as its id.
+    pub fn bar(&self, win: Vec<(String, String)>) -> (Vec<App>, usize) {
+        let list = self.list.read().unwrap();
+        let pins = self.pins.read().unwrap();
+        let mut out: Vec<App> = win
+            .into_iter()
+            .map(|(name, id)| match list.iter().find(|a| a.id.eq_ignore_ascii_case(&id)) {
+                Some(a) => App { pinned: pins.contains(&a.id), ..a.clone() },
+                None => App { name, id, uses: 0, pinned: false },
+            })
+            .collect();
+        let n = out.len();
+        for id in pins.iter() {
+            if !out.iter().any(|o| o.id.eq_ignore_ascii_case(id)) {
+                if let Some(a) = list.iter().find(|a| &a.id == id) {
+                    out.push(App { pinned: true, ..a.clone() });
+                }
+            }
+        }
+        (out, n)
+    }
+
     /// The Start-menu app a running window belongs to: by its app id, else by its program (Office's ids hold
     /// the program's name, desktop apps' ids are often its path; a few well-known ones are named here).
     pub fn for_window(&self, aumid: &str, exe: &str) -> Option<App> {
@@ -284,10 +308,16 @@ impl Apps {
 
     /// Launch through the shell's app folder - works for desktop and Store apps alike.
     pub fn launch(&self, id: &str) -> Result<(), String> {
-        Command::new("explorer.exe")
-            .arg(format!("shell:AppsFolder\\{id}"))
-            .spawn()
-            .map_err(|e| e.to_string())?;
+        let path = std::path::Path::new(id);
+        if id.get(1..3) == Some(":\\") && path.is_file() {
+            // a program pinned to Windows' taskbar straight from its folder: not in the Start menu
+            Command::new(path).current_dir(path.parent().unwrap_or(std::path::Path::new("."))).spawn().map_err(|e| e.to_string())?;
+        } else {
+            Command::new("explorer.exe")
+                .arg(format!("shell:AppsFolder\\{id}"))
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        }
         let mut u = self.uses.write().unwrap();
         *u.entry(id.to_string()).or_insert(0) += 1;
         let _ = std::fs::create_dir_all(dir());
