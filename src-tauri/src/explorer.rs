@@ -55,9 +55,10 @@ pub fn explorer_win(window: WebviewWindow, action: String, title: Option<String>
         _ => Ok(()),
     };
 }
-/// From the page or the main window: a folder (and a file in it) in Orbis Explorer.
+/// From the page or the main window: a folder (and a file in it) in Orbis Explorer. Async: a window made
+/// from a command on the main thread deadlocks on Windows.
 #[tauri::command]
-pub fn explorer_open(app: AppHandle, path: String, select: Option<String>) -> Result<(), String> {
+pub async fn explorer_open(app: AppHandle, path: String, select: Option<String>) -> Result<(), String> {
     open(&app, &path, &select.unwrap_or_default())
 }
 
