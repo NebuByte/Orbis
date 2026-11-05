@@ -32,7 +32,7 @@ unsafe fn encode(hb: HBITMAP) -> Option<Vec<u8>> {
 pub(crate) unsafe fn encode_menu(hb: HBITMAP) -> Option<Vec<u8>> {
     encode_as(hb, false)
 }
-unsafe fn encode_as(hb: HBITMAP, premultiplied: bool) -> Option<Vec<u8>> {
+pub(crate) unsafe fn encode_as(hb: HBITMAP, premultiplied: bool) -> Option<Vec<u8>> {
     let mut bm = BITMAP::default();
     if GetObjectW(HGDIOBJ(hb.0), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut BITMAP as *mut _)) == 0 {
         return None;

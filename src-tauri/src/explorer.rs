@@ -527,7 +527,7 @@ unsafe fn read_menu(cm: &IContextMenu, cm3: Option<&IContextMenu3>, cm2: Option<
         let mut buf = [0u16; 512];
         let mut mi = MENUITEMINFOW {
             cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
-            fMask: MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_STRING | MIIM_SUBMENU | MIIM_BITMAP,
+            fMask: MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_STRING | MIIM_SUBMENU | MIIM_BITMAP | MIIM_CHECKMARKS | MIIM_DATA,
             dwTypeData: windows::core::PWSTR(buf.as_mut_ptr()),
             cch: 511,
             ..Default::default()
@@ -571,19 +571,77 @@ unsafe fn read_menu(cm: &IContextMenu, cm3: Option<&IContextMenu3>, cm2: Option<
                 verb = String::from_utf16_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(0)]);
             }
         }
-        // a real picture (the small values are Windows' stock ones, drawn on request: nothing to read)
+        // its picture: the item's own; else the one in the check-mark slot (7-Zip's way); else, when the program
+        // paints it itself on request (HBMMENU_CALLBACK), painted onto a hidden canvas here
         let hb = mi.hbmpItem.0 as isize;
-        let icon = if !(-16..=16).contains(&hb) {
-            crate::thumbs::encode_menu(mi.hbmpItem).map(|png| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))).unwrap_or_default()
+        let png = if !(-16..=16).contains(&hb) {
+            crate::thumbs::encode_menu(mi.hbmpItem)
+        } else if !mi.hbmpUnchecked.is_invalid() {
+            crate::thumbs::encode_menu(mi.hbmpUnchecked)
+        } else if !mi.hbmpChecked.is_invalid() {
+            crate::thumbs::encode_menu(mi.hbmpChecked)
+        } else if hb == -1 {
+            // (a submenu's entry is known by its submenu's handle while it is drawn)
+            let id = if mi.wID != 0 { mi.wID } else { mi.hSubMenu.0 as usize as u32 };
+            cm3.and_then(|c| paint_icon(c, menu, id, mi.dwItemData))
         } else {
-            String::new()
+            None
         };
+        let icon = png.map(|png| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))).unwrap_or_default();
         let st = mi.fState.0;
         out.push(MenuItem { id: if sub.is_some() { 0 } else { mi.wID }, text, verb, sep: false, off: st & MFS_DISABLED.0 != 0, bold: st & MFS_DEFAULT.0 != 0, icon, sub });
     }
     while out.last().is_some_and(|l| l.sep) {
         out.pop();
     }
+    out
+}
+/// A menu entry whose program paints its icon when Windows asks (as it would while drawing the menu): asked
+/// for its size, then to paint onto a hidden canvas. Programs that paint without transparency paint over
+/// magenta, which then becomes transparent.
+unsafe fn paint_icon(cm3: &IContextMenu3, menu: HMENU, id: u32, data: usize) -> Option<Vec<u8>> {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HGDIOBJ};
+    use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODA_DRAWENTIRE, ODT_MENU};
+    let mut ms = MEASUREITEMSTRUCT { CtlType: ODT_MENU, CtlID: 0, itemID: id, itemWidth: 0, itemHeight: 0, itemData: data };
+    let mut r = LRESULT(0);
+    let _ = cm3.HandleMenuMsg2(WM_MEASUREITEM, WPARAM(0), LPARAM(&mut ms as *mut _ as isize), Some(&mut r));
+    let (w, h) = (ms.itemWidth.clamp(16, 32) as i32, ms.itemHeight.clamp(16, 32) as i32);
+    let bi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() },
+        ..Default::default()
+    };
+    let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+    let dib = CreateDIBSection(None, &bi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+    if bits.is_null() {
+        let _ = DeleteObject(HGDIOBJ(dib.0));
+        return None;
+    }
+    let dc = CreateCompatibleDC(None);
+    let old = SelectObject(dc, HGDIOBJ(dib.0));
+    let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
+    const KEY: u32 = 0x00FF_00FF; // magenta, no alpha
+    px.fill(KEY);
+    let mut ds = DRAWITEMSTRUCT { CtlType: ODT_MENU, CtlID: 0, itemID: id, itemAction: ODA_DRAWENTIRE, itemState: windows::Win32::UI::Controls::ODS_FLAGS(0), hwndItem: HWND(menu.0), hDC: dc, rcItem: RECT { left: 0, top: 0, right: w, bottom: h }, itemData: data };
+    let painted = cm3.HandleMenuMsg2(WM_DRAWITEM, WPARAM(0), LPARAM(&mut ds as *mut _ as isize), Some(&mut r)).is_ok();
+    let _ = GdiFlush();
+    let alpha = px.iter().any(|p| p >> 24 != 0);
+    let mut seen = false;
+    for p in px.iter_mut() {
+        if alpha {
+            seen |= *p >> 24 != 0;
+        } else if *p == KEY {
+            *p = 0;
+        } else {
+            *p |= 0xFF00_0000;
+            seen = true;
+        }
+    }
+    // painted with transparency: premultiplied, as icons are; without: made opaque above (straight)
+    let out = if painted && seen { crate::thumbs::encode_as(dib, alpha) } else { None };
+    SelectObject(dc, old);
+    let _ = DeleteDC(dc);
+    let _ = DeleteObject(HGDIOBJ(dib.0));
     out
 }
 unsafe fn run_menu(owner: HWND, token: u32, cmd: u32) -> Result<String, String> {
