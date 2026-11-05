@@ -257,62 +257,63 @@ async function tickMusic() {
 let musicSig = '';
 function renderMusic() {
   const el = $('mbody');
-  const sig = np ? [np.title, np.artist, np.app, np.playing, npArt.length].join('|') : '';
+  const sig = np ? [np.title, np.artist, np.app, np.playing, npArt.length, settings.viz].join('|') : '';
   if (sig === musicSig && el.firstChild) return;
   musicSig = sig;
   if (!np) { el.innerHTML = `<div class="mnone">${MSVG.note}<span>Nothing playing</span><small>Spotify, a YouTube tab or any player shows here</small></div>`; vizCard(); return; }
   // a small picture (a browser hands Windows a small copy) is shown at its own size, sharp, over a blurred
   // enlarged copy of itself, rather than stretched and soft
-  el.innerHTML = `<div class="mart">${npArt ? `<i class="mbg" style="background-image:url('${npArt}')"></i><img src="${npArt}" alt="">` : MSVG.note}</div>
-    <canvas class="mviz" id="mviz" aria-hidden="true"></canvas>
+  const line = settings.viz === 'line';
+  el.innerHTML = `<div class="mart${line ? ' line' : ''}"><canvas class="mviz" id="mviz" aria-hidden="true"></canvas><div class="mcirc" id="mcirc">${npArt ? `<img src="${npArt}" alt="">` : MSVG.note}</div></div>
     <div class="mtxt"><b dir="auto">${esc(np.title)}</b><span dir="auto">${esc(np.artist || '')}</span><small>${esc(np.app || '')}${np.playing ? '' : ' · paused'}</small></div>
     <div class="mkeys"><button type="button" data-mk="prev" aria-label="Previous">${MSVG.prev}</button><button type="button" class="mpp" data-mk="toggle" aria-label="${np.playing ? 'Pause' : 'Play'}">${np.playing ? MSVG.pause : MSVG.play}</button><button type="button" data-mk="next" aria-label="Next">${MSVG.next}</button></div>`;
-  const img = el.querySelector('.mart img');
-  if (img) img.onload = () => { const box = img.parentElement.clientWidth, n = img.naturalWidth; img.classList.toggle('small', n > 0 && n < box * .8); if (n < box * .8) img.style.width = Math.min(box, Math.round(n * 1.25)) + 'px'; };
   vizCard();
 }
-// ---- the visualizer on the card: 48 bands mirrored from the middle (bass in the centre), from what the PC
-// plays; the picture breathes a little with the bass. Listening runs only while something plays and this
-// card is on screen (asked again every 4 s, so a closed window can't leave it on).
-const mv = new Float32Array(48);
-let mvOn = false, mvAsk = 0;
+// ---- the visualizer on the card: the screen saver's own - its ring around the track's picture (or its line,
+// when the setting says LINE). Listening runs only while something plays and this card is on screen (asked
+// again every 4 s, so a closed window can't leave it on).
+let mvOn = false, mvAsk = 0, mvRun = false;
 function vizCard() {
   const want = !!(np && np.playing) && !saverOn && !document.hidden;
-  if (want === mvOn) return;
-  mvOn = want;
-  clearInterval(mvAsk);
-  if (want) {
-    const ask = () => invoke('audio_card', { on: true }).catch(() => {});
-    ask(); mvAsk = setInterval(ask, 4000);
-    requestAnimationFrame(drawCard);
-  } else invoke('audio_card', { on: false }).catch(() => {});
+  if (want !== mvOn) {
+    mvOn = want;
+    clearInterval(mvAsk);
+    if (want) { const ask = () => invoke('audio_card', { on: true }).catch(() => {}); ask(); mvAsk = setInterval(ask, 4000); }
+    else invoke('audio_card', { on: false }).catch(() => {});
+  }
+  if (np && !saverOn && !mvRun) { mvRun = true; vizLast = 0; requestAnimationFrame(drawCard); }
 }
 document.addEventListener('visibilitychange', vizCard);
-function drawCard() {
+function drawCard(now) {
   const c = $('mviz');
-  let any = false;
-  for (let i = 0; i < 48; i++) { const t = mvOn ? vizT[i] : 0; mv[i] += (t - mv[i]) * (t > mv[i] ? .55 : .14); if (mv[i] > .01) any = true; }
-  if (c) {
-    const w = c.clientWidth, h = c.clientHeight, dpr = devicePixelRatio || 1;
-    if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
-    const g = c.getContext('2d');
-    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
-    const n = 48, gap = 2, bw = Math.max(1, (w - gap * (2 * n - 1)) / (2 * n));
-    const grad = g.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, sky.lit); grad.addColorStop(.5, sky.acc); grad.addColorStop(1, sky.lit);
-    g.fillStyle = grad;
-    for (let i = 0; i < n; i++) {
-      const v = Math.pow(mv[i], 1.6), bh = Math.max(2, v * h);
-      g.globalAlpha = .35 + .65 * v;
-      const y = (h - bh) / 2;
-      g.fillRect(w / 2 + i * (bw + gap) + gap / 2, y, bw, bh);
-      g.fillRect(w / 2 - (i + 1) * (bw + gap) + gap / 2, y, bw, bh);
-    }
-    g.globalAlpha = 1;
-    const art = c.parentElement && c.parentElement.querySelector('.mart');
-    if (art) { const bass = (mv[0] + mv[1] + mv[2] + mv[3]) / 4; art.style.transform = `scale(${(1 + Math.pow(bass, 2) * .035).toFixed(4)})`; }
+  if (!c || !np || saverOn || document.hidden) { mvRun = false; return; }
+  requestAnimationFrame(drawCard);
+  if (!mvOn) vizT.fill(0);                                     // paused: it settles into the calm breath
+  const quiet = vizStep(now), tt = now / 1000;
+  const W = c.clientWidth, H = c.clientHeight, dpr = Math.min(2, devicePixelRatio || 1);
+  if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  if (settings.viz === 'line') { drawCardLine(g, W, H, tt, quiet); return; }
+  const R = Math.min(W, H) * .27;
+  drawRing(g, W / 2, H / 2, R, tt, quiet);
+  const art = $('mcirc');
+  if (art) { const d = Math.round(R * 2 * .74); if (art.style.width !== d + 'px') { art.style.width = art.style.height = d + 'px'; } }
+}
+// the line, across the picture's foot
+function drawCardLine(g, W, H, tt, quiet) {
+  const x0 = W * .04, x1 = W * .96, cy = H * .9, A = H * .16, n = 64, acc = skyRgb(sky.acc), pts = [];
+  for (let i = 0; i <= n; i++) {
+    const f = i / n * 47, k = Math.floor(f), b = vizV[Math.min(47, k + 1)];
+    const v = quiet ? .015 * (1 + Math.sin(tt * 1.2 + i * .25)) : Math.pow(vizV[k] + (b - vizV[k]) * (f - k), 2);
+    const ends = Math.min(1, i / (n * .08), (n - i) / (n * .08));
+    pts.push([x0 + (x1 - x0) * i / n, cy - v * A * ends]);
   }
-  if (mvOn || any) requestAnimationFrame(drawCard);
+  g.beginPath(); g.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < n; i++) g.quadraticCurveTo(pts[i][0], pts[i][1], (pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2);
+  g.lineTo(pts[n][0], pts[n][1]);
+  const fade = g.createLinearGradient(x0, 0, x1, 0);
+  fade.addColorStop(0, `rgba(${acc},0)`); fade.addColorStop(.25, `rgba(${acc},.9)`); fade.addColorStop(.75, `rgba(${acc},.9)`); fade.addColorStop(1, `rgba(${acc},0)`);
+  g.strokeStyle = fade; g.lineWidth = 1.5; g.shadowColor = `rgba(${acc},.6)`; g.shadowBlur = 6; g.stroke(); g.shadowBlur = 0;
 }
 $('mbody').addEventListener('click', e => {
   const b = e.target.closest('[data-mk]'); if (!b) return;
@@ -499,20 +500,26 @@ function drawLine(g, W, H, now, quiet) {
 function drawViz(now) {
   if (!saverOn) return;
   requestAnimationFrame(drawViz);
-  const dt = vizLast ? Math.min(.1, (now - vizLast) / 1000) : .016; vizLast = now;
   const cv = $('viz'), W = innerWidth, H = innerHeight, dpr = Math.min(2, devicePixelRatio || 1);
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-  let energy = 0;
-  for (let i = 0; i < 48; i++) {
-    const up = vizT[i] > vizV[i], rate = up ? 18 : 5;              // rises fast, falls slowly
-    vizV[i] += (vizT[i] - vizV[i]) * Math.min(1, rate * dt); energy += vizV[i];
-  }
-  energy /= 48;
-  const quiet = energy < .03, tt = now / 1000;
+  const quiet = vizStep(now), tt = now / 1000;
   if (settings.viz === 'line') { drawLine(g, W, H, now, quiet); return; }
   const portrait = H > W, cx = portrait ? W / 2 : W * .67, cy = portrait ? H * .34 : H / 2;
-  const R = Math.min(portrait ? W * .22 : W * .13, H * (portrait ? .16 : .19));
+  drawRing(g, cx, cy, Math.min(portrait ? W * .22 : W * .13, H * (portrait ? .16 : .19)), tt, quiet);
+}
+// the bands' levels follow what was heard: rising fast, falling slowly. Returns whether it is quiet.
+function vizStep(now) {
+  const dt = vizLast ? Math.min(.1, (now - vizLast) / 1000) : .016; vizLast = now;
+  let energy = 0;
+  for (let i = 0; i < 48; i++) {
+    const up = vizT[i] > vizV[i], rate = up ? 18 : 5;
+    vizV[i] += (vizT[i] - vizV[i]) * Math.min(1, rate * dt); energy += vizV[i];
+  }
+  return energy / 48 < .03;
+}
+// the ring, around (cx, cy) with radius R: a core that swells with the bass, 96 bars around it, an inner wave
+function drawRing(g, cx, cy, R, tt, quiet) {
   const bass = (vizV[0] + vizV[1] + vizV[2] + vizV[3] + vizV[4]) / 5, beat = quiet ? .5 + .5 * Math.sin(tt * .8) : bass;
   // the core: a soft glow that swells with the bass
   const glow = g.createRadialGradient(cx, cy, 0, cx, cy, R * (1.05 + beat * .25));
