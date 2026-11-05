@@ -129,7 +129,7 @@ body.companion{overflow:hidden;display:grid;grid-template-rows:auto 1fr;padding:
   background:color-mix(in srgb,var(--bg) 70%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--acc) 45%,transparent),0 6px 24px rgba(0,0,0,.45)}
 .mcirc img{width:100%;height:100%;object-fit:cover}
 .mcirc svg{width:46%;height:46%}
-.mart.line .mcirc{left:6%;top:6%;width:88%!important;height:72%!important;transform:none;border-radius:12px}
+.mart.line .mcirc{left:4%;top:14%;width:92%!important;height:51.75%!important;transform:none;border-radius:12px}
 .mtxt{display:grid;gap:3px;text-align:center;min-width:0;max-width:100%}
 .mtxt b{font:600 15px var(--f-ui);color:var(--lit);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mtxt span{font:13px var(--f-ui);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

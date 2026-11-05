@@ -45,6 +45,15 @@ fn art() -> windows::core::Result<String> {
     use windows::Storage::Streams::{DataReader, InputStreamOptions};
     let session = Sessions::RequestAsync()?.join()?.GetCurrentSession()?;
     let props = session.TryGetMediaPropertiesAsync()?.join()?;
+    // a browser hands Windows a small copy of the picture (150 px wide): for a YouTube video or song, its own
+    // full-size thumbnail instead, found by its title
+    let source = session.SourceAppUserModelId()?.to_string().to_lowercase();
+    if ["brave", "chrome", "msedge", "firefox", "opera", "vivaldi"].iter().any(|b| source.contains(b)) {
+        let (title, artist) = (props.Title()?.to_string(), props.Artist()?.to_string());
+        if let Some(big) = youtube_art(&title, &artist) {
+            return Ok(big);
+        }
+    }
     let stream = props.Thumbnail()?.OpenReadAsync()?.join()?;
     let size = stream.Size()?.min(4 << 20) as u32;
     if size == 0 {
@@ -59,6 +68,79 @@ fn art() -> windows::core::Result<String> {
     let kind = if kind.starts_with("image/") { kind } else { "image/png".into() };
     Ok(format!("data:{kind};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
+/// The YouTube video with exactly this title (searched with its artist): its largest thumbnail, as a data URL.
+/// Remembered per title, found or not, so each track is looked up once.
+fn youtube_art(title: &str, artist: &str) -> Option<String> {
+    use base64::Engine;
+    use std::sync::Mutex;
+    static SEEN: Mutex<Vec<(String, Option<String>)>> = Mutex::new(Vec::new());
+    let key = format!("{title}\u{1}{artist}");
+    if let Some((_, v)) = SEEN.lock().ok()?.iter().find(|(k, _)| *k == key) {
+        return v.clone();
+    }
+    let found = (|| -> Option<String> {
+        if title.trim().is_empty() {
+            return None;
+        }
+        let mut b = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(8)).user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64)").try_proxy_from_env(true);
+        if let Ok(tls) = native_tls::TlsConnector::new() {
+            b = b.tls_connector(std::sync::Arc::new(tls));
+        }
+        let agent = b.build();
+        let q: String = format!("{title} {artist}").bytes().map(|c| if c.is_ascii_alphanumeric() { (c as char).to_string() } else { format!("%{c:02X}") }).collect();
+        let page = agent.get(&format!("https://www.youtube.com/results?search_query={q}&hl=en")).call().ok()?.into_string().ok()?;
+        let id = match_video(&page, title)?;
+        for size in ["maxresdefault", "hqdefault"] {
+            if let Ok(r) = agent.get(&format!("https://i.ytimg.com/vi/{id}/{size}.jpg")).call() {
+                let mut bytes = Vec::new();
+                if std::io::Read::read_to_end(&mut std::io::Read::take(r.into_reader(), 4 << 20), &mut bytes).is_ok() && bytes.len() > 2000 {
+                    return Some(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)));
+                }
+            }
+        }
+        None
+    })();
+    if let Ok(mut s) = SEEN.lock() {
+        if s.len() > 50 {
+            s.remove(0);
+        }
+        s.push((key, found.clone()));
+    }
+    found
+}
+/// The first search result whose title is the track's (ignoring case and spacing): its video id.
+fn match_video(page: &str, title: &str) -> Option<String> {
+    let norm = |s: &str| s.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
+    let want = norm(title);
+    let mut rest = page;
+    while let Some(i) = rest.find("\"videoRenderer\":{\"videoId\":\"") {
+        rest = &rest[i + 28..];
+        let id: String = rest.chars().take_while(|c| *c != '"').collect();
+        let near = &rest[..rest.len().min(4000)];
+        if let Some(t) = near.find("\"title\":{\"runs\":[{\"text\":\"") {
+            let raw = &near[t + 26..];
+            let mut text = String::new();
+            let mut esc = false;
+            for c in raw.chars() {
+                if esc {
+                    text.push(c);
+                    esc = false;
+                } else if c == '\\' {
+                    esc = true;
+                } else if c == '"' {
+                    break;
+                } else {
+                    text.push(c);
+                }
+            }
+            if id.len() == 11 && norm(&text) == want {
+                return Some(id);
+            }
+        }
+    }
+    None
+}
+
 /// Play/pause, next or previous for what is playing (the media keys, from a click).
 #[tauri::command]
 pub async fn media_key(key: String) -> Result<(), String> {

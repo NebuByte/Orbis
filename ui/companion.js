@@ -301,7 +301,7 @@ function drawCard(now) {
 }
 // the line, across the picture's foot
 function drawCardLine(g, W, H, tt, quiet) {
-  const x0 = W * .04, x1 = W * .96, cy = H * .9, A = H * .16, n = 64, acc = skyRgb(sky.acc), pts = [];
+  const x0 = W * .04, x1 = W * .96, cy = H * .86, A = H * .14, n = 64, acc = skyRgb(sky.acc), pts = [];
   for (let i = 0; i <= n; i++) {
     const f = i / n * 47, k = Math.floor(f), b = vizV[Math.min(47, k + 1)];
     const v = quiet ? .015 * (1 + Math.sin(tt * 1.2 + i * .25)) : Math.pow(vizV[k] + (b - vizV[k]) * (f - k), 2);
