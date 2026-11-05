@@ -253,12 +253,66 @@ async function tickMusic() {
   if (sig !== npArtFor) { npArtFor = sig; npArt = ''; if (on) invoke('now_playing_art').then(a => { if (npArtFor === sig) { npArt = a || ''; renderMusic(); } }).catch(() => {}); }
   np = on ? r : null; renderMusic();
 }
+// drawn again only when the track, its picture or play/pause changes (the visualizer's canvas lives in it)
+let musicSig = '';
 function renderMusic() {
   const el = $('mbody');
-  if (!np) { el.innerHTML = `<div class="mnone">${MSVG.note}<span>Nothing playing</span><small>Spotify, a YouTube tab or any player shows here</small></div>`; return; }
-  el.innerHTML = `<div class="mart">${npArt ? `<img src="${npArt}" alt="">` : MSVG.note}</div>
+  const sig = np ? [np.title, np.artist, np.app, np.playing, npArt.length].join('|') : '';
+  if (sig === musicSig && el.firstChild) return;
+  musicSig = sig;
+  if (!np) { el.innerHTML = `<div class="mnone">${MSVG.note}<span>Nothing playing</span><small>Spotify, a YouTube tab or any player shows here</small></div>`; vizCard(); return; }
+  // a small picture (a browser hands Windows a small copy) is shown at its own size, sharp, over a blurred
+  // enlarged copy of itself, rather than stretched and soft
+  el.innerHTML = `<div class="mart">${npArt ? `<i class="mbg" style="background-image:url('${npArt}')"></i><img src="${npArt}" alt="">` : MSVG.note}</div>
+    <canvas class="mviz" id="mviz" aria-hidden="true"></canvas>
     <div class="mtxt"><b dir="auto">${esc(np.title)}</b><span dir="auto">${esc(np.artist || '')}</span><small>${esc(np.app || '')}${np.playing ? '' : ' · paused'}</small></div>
     <div class="mkeys"><button type="button" data-mk="prev" aria-label="Previous">${MSVG.prev}</button><button type="button" class="mpp" data-mk="toggle" aria-label="${np.playing ? 'Pause' : 'Play'}">${np.playing ? MSVG.pause : MSVG.play}</button><button type="button" data-mk="next" aria-label="Next">${MSVG.next}</button></div>`;
+  const img = el.querySelector('.mart img');
+  if (img) img.onload = () => { const box = img.parentElement.clientWidth, n = img.naturalWidth; img.classList.toggle('small', n > 0 && n < box * .8); if (n < box * .8) img.style.width = Math.min(box, Math.round(n * 1.25)) + 'px'; };
+  vizCard();
+}
+// ---- the visualizer on the card: 48 bands mirrored from the middle (bass in the centre), from what the PC
+// plays; the picture breathes a little with the bass. Listening runs only while something plays and this
+// card is on screen (asked again every 4 s, so a closed window can't leave it on).
+const mv = new Float32Array(48);
+let mvOn = false, mvAsk = 0;
+function vizCard() {
+  const want = !!(np && np.playing) && !saverOn && !document.hidden;
+  if (want === mvOn) return;
+  mvOn = want;
+  clearInterval(mvAsk);
+  if (want) {
+    const ask = () => invoke('audio_card', { on: true }).catch(() => {});
+    ask(); mvAsk = setInterval(ask, 4000);
+    requestAnimationFrame(drawCard);
+  } else invoke('audio_card', { on: false }).catch(() => {});
+}
+document.addEventListener('visibilitychange', vizCard);
+function drawCard() {
+  const c = $('mviz');
+  let any = false;
+  for (let i = 0; i < 48; i++) { const t = mvOn ? vizT[i] : 0; mv[i] += (t - mv[i]) * (t > mv[i] ? .55 : .14); if (mv[i] > .01) any = true; }
+  if (c) {
+    const w = c.clientWidth, h = c.clientHeight, dpr = devicePixelRatio || 1;
+    if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+    const g = c.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+    const n = 48, gap = 2, bw = Math.max(1, (w - gap * (2 * n - 1)) / (2 * n));
+    const grad = g.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, sky.lit); grad.addColorStop(.5, sky.acc); grad.addColorStop(1, sky.lit);
+    g.fillStyle = grad;
+    for (let i = 0; i < n; i++) {
+      const v = Math.pow(mv[i], 1.6), bh = Math.max(2, v * h);
+      g.globalAlpha = .35 + .65 * v;
+      const y = (h - bh) / 2;
+      g.fillRect(w / 2 + i * (bw + gap) + gap / 2, y, bw, bh);
+      g.fillRect(w / 2 - (i + 1) * (bw + gap) + gap / 2, y, bw, bh);
+    }
+    g.globalAlpha = 1;
+    const art = c.parentElement && c.parentElement.querySelector('.mart');
+    if (art) { const bass = (mv[0] + mv[1] + mv[2] + mv[3]) / 4; art.style.transform = `scale(${(1 + Math.pow(bass, 2) * .035).toFixed(4)})`; }
+  }
+  if (mvOn || any) requestAnimationFrame(drawCard);
 }
 $('mbody').addEventListener('click', e => {
   const b = e.target.closest('[data-mk]'); if (!b) return;
@@ -370,6 +424,7 @@ async function renderNewsCard() {
 function setSaver(on) {
   if (on === saverOn) return;
   saverOn = on; saverT0 = performance.now(); saverPt = null;
+  if (typeof vizCard === 'function') vizCard();   // the card's visualizer rests while the screen saver has its own
   document.body.classList.toggle('saver', on); $('csaver').hidden = !(on || role === 'clock');
   tickClock(); tickStats();
   clearInterval(dayTimer);

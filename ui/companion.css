@@ -121,10 +121,14 @@ body.companion{overflow:hidden;display:grid;grid-template-rows:auto 1fr;padding:
 .arow .apin{flex:none;width:6px;height:6px;border-radius:50%;background:var(--acc);box-shadow:0 0 6px var(--acc)}
 
 /* now playing */
-.mbody{flex:1;min-height:0;display:grid;grid-template-rows:minmax(0,1fr) auto auto;gap:12px;justify-items:center;align-content:center}
+.mbody{flex:1;min-height:0;display:grid;grid-template-rows:minmax(0,1fr) auto auto auto;gap:12px;justify-items:center;align-content:center}
 .mart{width:100%;max-width:min(100%,260px);aspect-ratio:1;min-height:0;max-height:100%;display:grid;place-items:center;border-radius:12px;overflow:hidden;color:var(--dim);
   background:color-mix(in srgb,var(--acc) 6%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--line) 85%,transparent),0 10px 30px rgba(0,0,0,.35)}
-.mart img{width:100%;height:100%;object-fit:cover}
+.mart{position:relative;transition:transform .08s linear;will-change:transform}
+.mart img{position:relative;width:100%;height:100%;object-fit:cover}
+.mart img.small{height:auto;border-radius:8px;box-shadow:0 8px 26px rgba(0,0,0,.45)}
+.mart .mbg{position:absolute;inset:-20px;background-size:cover;background-position:center;filter:blur(18px) saturate(1.3) brightness(.7)}
+.mviz{width:100%;height:46px;display:block}
 .mart svg{width:40%;height:40%}
 .mtxt{display:grid;gap:3px;text-align:center;min-width:0;max-width:100%}
 .mtxt b{font:600 15px var(--f-ui);color:var(--lit);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

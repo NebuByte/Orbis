@@ -1,8 +1,10 @@
-//! What the PC is playing, for the music visualizer on the other screens during the screen saver. It hears
-//! the sound card's own output (WASAPI loopback): no microphone, and nothing is recorded or kept - the
-//! sound becomes 48 loudness bands about 30 times a second, and only while the screen saver shows.
+//! What the PC is playing, for the music visualizer: on the other screens during the screen saver, and on the
+//! other screen's Now playing card while something plays. It hears the sound card's own output (WASAPI
+//! loopback): no microphone, and nothing is recorded or kept - the sound becomes 48 loudness bands about 30
+//! times a second, and only while the screen saver shows or the card asks (it asks again every few seconds;
+//! a card that stops asking - its window closed - lets the listening end by itself).
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use windows::Win32::Media::Audio::{
@@ -15,6 +17,18 @@ const BANDS: usize = 48;
 const N: usize = 2048; // samples per look (about 45 ms at 44.1-48 kHz)
 /// the listening that should run; anything else stops (a start or a stop moves it on)
 static GEN: AtomicU64 = AtomicU64::new(0);
+/// the screen saver is showing
+static SAVER: AtomicBool = AtomicBool::new(false);
+/// the Now playing card wants it until then (ms since 1970)
+static CARD_UNTIL: AtomicU64 = AtomicU64::new(0);
+/// a listening thread is running
+static RUNNING: AtomicBool = AtomicBool::new(false);
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+fn card_on() -> bool {
+    CARD_UNTIL.load(Ordering::SeqCst) > now_ms()
+}
 
 #[derive(serde::Serialize, Clone)]
 struct Frame {
@@ -24,19 +38,47 @@ struct Frame {
 
 /// Start listening (the screen saver began).
 pub fn start(app: &AppHandle) {
+    SAVER.store(true, Ordering::SeqCst);
+    spawn(app);
+}
+fn spawn(app: &AppHandle) {
     let gen = GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app.clone();
+    RUNNING.store(true, Ordering::SeqCst);
     std::thread::spawn(move || {
         if let Err(e) = listen(&app, gen) {
             eprintln!("music visualizer: {e}");
+        }
+        if GEN.load(Ordering::SeqCst) == gen {
+            RUNNING.store(false, Ordering::SeqCst);
         }
         let _ = app.emit("audio", Frame { bands: vec![0; BANDS], level: 0.0 });
     });
 }
 
-/// Stop listening (the screen saver ended).
+/// Stop listening (the screen saver ended) - unless the Now playing card still wants it.
 pub fn stop() {
-    GEN.fetch_add(1, Ordering::SeqCst);
+    SAVER.store(false, Ordering::SeqCst);
+    if !card_on() {
+        GEN.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// The Now playing card: listen (something plays and the card is on screen; asked again every few seconds),
+/// or stop.
+#[tauri::command]
+pub fn audio_card(on: bool, app: AppHandle) {
+    if on {
+        CARD_UNTIL.store(now_ms() + 9000, Ordering::SeqCst);
+        if !RUNNING.load(Ordering::SeqCst) {
+            spawn(&app);
+        }
+    } else {
+        CARD_UNTIL.store(0, Ordering::SeqCst);
+        if !SAVER.load(Ordering::SeqCst) {
+            GEN.fetch_add(1, Ordering::SeqCst);
+        }
+    }
 }
 
 fn listen(app: &AppHandle, gen: u64) -> windows::core::Result<()> {
@@ -55,7 +97,7 @@ fn listen(app: &AppHandle, gen: u64) -> windows::core::Result<()> {
 
         let (mut ring, mut at) = (vec![0f32; N], 0usize);
         let (mut sent, mut heard) = (Instant::now(), Instant::now());
-        while GEN.load(Ordering::SeqCst) == gen {
+        while GEN.load(Ordering::SeqCst) == gen && (SAVER.load(Ordering::SeqCst) || card_on()) {
             std::thread::sleep(Duration::from_millis(10));
             loop {
                 if capture.GetNextPacketSize()? == 0 {
