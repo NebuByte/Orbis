@@ -90,7 +90,7 @@ fn youtube_art(title: &str, artist: &str) -> Option<String> {
         let q: String = format!("{title} {artist}").bytes().map(|c| if c.is_ascii_alphanumeric() { (c as char).to_string() } else { format!("%{c:02X}") }).collect();
         let page = agent.get(&format!("https://www.youtube.com/results?search_query={q}&hl=en")).call().ok()?.into_string().ok()?;
         let id = match_video(&page, title)?;
-        for size in ["maxresdefault", "hqdefault"] {
+        for size in ["maxresdefault", "hq720", "sddefault", "hqdefault"] {   // the largest it has
             if let Ok(r) = agent.get(&format!("https://i.ytimg.com/vi/{id}/{size}.jpg")).call() {
                 let mut bytes = Vec::new();
                 if std::io::Read::read_to_end(&mut std::io::Read::take(r.into_reader(), 4 << 20), &mut bytes).is_ok() && bytes.len() > 2000 {

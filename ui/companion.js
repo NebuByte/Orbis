@@ -246,11 +246,33 @@ const MSVG = {
   pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 5.5h3v13h-3zM13.5 5.5h3v13h-3z" fill="currentColor"/></svg>',
   note: '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M18 34V10l20-4v24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/><circle cx="13" cy="34" r="5" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="33" cy="30" r="5" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>',
 };
+// a video's smaller thumbnails come padded with black bars above and below (a wide picture in a 4:3 frame):
+// cut them off, so the picture is only the picture
+function trimBars(src) {
+  if (!src) return Promise.resolve('');
+  return new Promise(res => {
+    const im = new Image();
+    im.onload = () => {
+      const w = im.naturalWidth, h = im.naturalHeight, c = document.createElement('canvas'); c.width = w; c.height = h;
+      const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
+      const px = g.getImageData(0, 0, w, h).data;
+      const dark = y => { let s = 0; for (let x = 0; x < w; x += 4) { const i = (y * w + x) * 4; s += px[i] + px[i + 1] + px[i + 2]; } return s / (Math.ceil(w / 4) * 3) < 14; };
+      let top = 0, bot = h - 1;
+      while (top < h * .2 && dark(top)) top++;
+      while (bot > h * .8 && dark(bot)) bot--;
+      if (top < 3 && h - 1 - bot < 3) { res(src); return; }
+      const out = document.createElement('canvas'); out.width = w; out.height = bot - top + 1;
+      out.getContext('2d').drawImage(im, 0, top, w, out.height, 0, 0, w, out.height);
+      res(out.toDataURL('image/jpeg', .92));
+    };
+    im.onerror = () => res(src); im.src = src;
+  });
+}
 async function tickMusic() {
   if (saverOn) return;
   let r = null; try { r = await invoke('now_playing'); } catch { /* none */ }
   const on = r && r.title, sig = on ? r.title + '|' + r.artist + '|' + r.app : '';
-  if (sig !== npArtFor) { npArtFor = sig; npArt = ''; if (on) invoke('now_playing_art').then(a => { if (npArtFor === sig) { npArt = a || ''; renderMusic(); } }).catch(() => {}); }
+  if (sig !== npArtFor) { npArtFor = sig; npArt = ''; if (on) invoke('now_playing_art').then(trimBars).then(a => { if (npArtFor === sig) { npArt = a || ''; renderMusic(); } }).catch(() => {}); }
   np = on ? r : null; renderMusic();
 }
 // drawn again only when the track, its picture or play/pause changes (the visualizer's canvas lives in it)
