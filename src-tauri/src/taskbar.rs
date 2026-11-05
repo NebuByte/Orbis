@@ -41,6 +41,8 @@ pub struct Win {
     pub app_id: String,
     pub name: String,
     pub pinned: bool,
+    /// the screen it is on (where it comes back to when minimised): x, y, width, height
+    pub mon: [i32; 4],
 }
 
 static FLASHING: Mutex<Option<HashSet<isize>>> = Mutex::new(None);
@@ -82,10 +84,22 @@ pub fn windows_now() -> Vec<Win> {
                     Some(a) => (a.id, a.name, a.pinned),
                     None => (String::new(), program_name(&exe), false),
                 };
-                Some(Win { hwnd: v, folder: folders.get(&v).cloned().unwrap_or_default(), title, exe, aumid, group, active: w == fg, minimized: IsIconic(w).as_bool(), flashing: flashing.contains(&v), app_id, name, pinned })
+                Some(Win { hwnd: v, folder: folders.get(&v).cloned().unwrap_or_default(), title, exe, aumid, group, active: w == fg, minimized: IsIconic(w).as_bool(), flashing: flashing.contains(&v), app_id, name, pinned, mon: monitor_of(w) })
             })
             .collect()
     }
+}
+
+/// The screen a window is on (the nearest one; a minimised window counts where it was)
+unsafe fn monitor_of(w: HWND) -> [i32; 4] {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    let m = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
+    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    if !GetMonitorInfoW(m, &mut mi).as_bool() {
+        return [0; 4];
+    }
+    let r = mi.rcMonitor;
+    [r.left, r.top, r.right - r.left, r.bottom - r.top]
 }
 
 /// Alt+Tab's rule: visible, not cloaked (other desktops, suspended Store apps), not owned, not a tool window, titled.
@@ -264,6 +278,82 @@ pub fn windows_pins() -> Vec<(String, String)> {
         }
     }
     out
+}
+
+/// One entry of an app's jump list: a file or folder (`args` empty), or a shortcut the app put there.
+#[derive(Serialize)]
+pub struct Jump {
+    pub name: String,
+    pub path: String,
+    pub args: String,
+}
+
+/// The files Windows lists for an app in its taskbar menu: its Recent list, or Frequent when that is empty
+/// (Windows' own record, kept by the app id: the one the taskbar uses).
+#[tauri::command]
+pub async fn jump_list(app_id: String) -> Vec<Jump> {
+    tauri::async_runtime::spawn_blocking(move || unsafe { jumps(&app_id) }).await.unwrap_or_default()
+}
+unsafe fn jumps(app_id: &str) -> Vec<Jump> {
+    use windows::Win32::System::Com::CLSCTX_INPROC_SERVER;
+    use windows::Win32::UI::Shell::Common::IObjectArray;
+    use windows::Win32::UI::Shell::{ApplicationDocumentLists, IApplicationDocumentLists, IShellItem, IShellLinkW, ADLT_FREQUENT, ADLT_RECENT, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY};
+    let mut out = Vec::new();
+    if app_id.is_empty() {
+        return out;
+    }
+    let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    let Ok(adl) = CoCreateInstance::<_, IApplicationDocumentLists>(&ApplicationDocumentLists, None, CLSCTX_INPROC_SERVER) else { return out };
+    if adl.SetAppID(&HSTRING::from(app_id)).is_err() {
+        return out;
+    }
+    let take = |p: PWSTR| {
+        let s = p.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(p.0 as *const _));
+        s
+    };
+    for kind in [ADLT_RECENT, ADLT_FREQUENT] {
+        let Ok(list) = adl.GetList::<IObjectArray>(kind, 12) else { continue };
+        for i in 0..list.GetCount().unwrap_or(0) {
+            if let Ok(item) = list.GetAt::<IShellItem>(i) {
+                let path = item.GetDisplayName(SIGDN_FILESYSPATH).map(take).unwrap_or_default();
+                let name = item.GetDisplayName(SIGDN_NORMALDISPLAY).map(take).unwrap_or_default();
+                if !path.is_empty() {
+                    out.push(Jump { name: if name.is_empty() { path.clone() } else { name }, path, args: String::new() });
+                }
+            } else if let Ok(link) = list.GetAt::<IShellLinkW>(i) {
+                let mut p = [0u16; 1024];
+                let mut a = [0u16; 2048];
+                let mut d = [0u16; 512];
+                let _ = link.GetPath(&mut p, std::ptr::null_mut(), 0);
+                let _ = link.GetArguments(&mut a);
+                let _ = link.GetDescription(&mut d);
+                let z = |b: &[u16]| String::from_utf16_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())]);
+                let (path, args, desc) = (z(&p), z(&a), z(&d));
+                if !path.is_empty() {
+                    let name = if !desc.is_empty() { desc } else { path.rsplit('\\').next().unwrap_or(&path).to_string() };
+                    out.push(Jump { name, path, args });
+                }
+            }
+        }
+        if !out.is_empty() {
+            break;
+        }
+    }
+    out
+}
+/// Open a jump-list entry: a file or folder with what Windows opens it with, a shortcut with its arguments.
+#[tauri::command]
+pub fn jump_open(path: String, args: String) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    let r = if args.is_empty() {
+        Command::new("explorer.exe").arg(&path).spawn()
+    } else {
+        let dir = std::path::Path::new(&path).parent().map(|p| p.to_path_buf()).unwrap_or_default();
+        Command::new(&path).raw_arg(&args).current_dir(dir).spawn()
+    };
+    r.map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// The list now (the page asks once at start; after that "taskbar" events bring it).

@@ -619,12 +619,6 @@ body.saver .tmpanel,body.saver .tmring{display:none!important}
 .dock .tbi svg{width:28px;height:28px;transition:transform .15s ease}
 .dock .tbi:hover svg{transform:translateY(-2px)}
 .dock .tbn.acc{background:var(--acc);color:var(--bg)}
-/* the bar across two screens: each screen's half reaches the edge at the seam between them (its border just past it) */
-.dock.span{transform:none;max-width:none}
-.dock.span.sr{left:auto;right:-2px;border-radius:16px 0 0 16px}
-.dock.span.sl{left:-2px;right:auto;border-radius:0 16px 16px 0}
-body.tbsl .news{bottom:100px}
-body.tbsl .keys{bottom:84px}
 body.companion.barhalf{padding-bottom:86px}
 body.tbup .search{bottom:84px}
 body.tbup .results{bottom:134px;max-height:calc(100% - 214px)}
@@ -639,9 +633,14 @@ body.tbup .results{bottom:134px;max-height:calc(100% - 214px)}
 .tbpw.flash span{color:#ffb86b}
 .tbpw button{flex:none;width:22px;height:22px;border:0;border-radius:5px;background:transparent;color:var(--dim);font:15px/1 var(--f-ui);cursor:pointer}
 .tbpw button:hover{background:#c42b1c;color:#fff}
-.tbmenu{width:210px;padding:5px;display:grid}
-.tbmenu button{text-align:left;padding:7px 9px;border:0;border-radius:6px;background:transparent;color:var(--ink);font:12px var(--f-ui);cursor:pointer}
-.tbmenu button:hover{background:color-mix(in srgb,var(--acc) 14%,transparent);color:var(--lit)}
+.tbmenu{width:268px;padding:5px;display:grid;max-height:calc(100vh - 130px);overflow-y:auto;scrollbar-width:thin;animation-duration:.1s}
+.tbmenu button{display:flex;align-items:center;gap:10px;min-width:0;text-align:left;padding:7px 9px;border:0;border-radius:6px;background:transparent;color:var(--ink);font:12px var(--f-ui);cursor:pointer;outline:0}
+.tbmenu button span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tbmenu button:hover,.tbmenu button:focus-visible{background:color-mix(in srgb,var(--acc) 14%,transparent);color:var(--lit)}
+.tbmenu .tbmi{flex:none;width:16px;height:16px;display:grid;place-items:center;color:var(--acc);font-style:normal}
+.tbmenu .tbmi img,.tbmenu .tbmi svg{width:16px;height:16px;object-fit:contain}
+.tbmenu .tbmi .tbb{width:16px;height:16px;display:grid;place-items:center;border-radius:4px;background:color-mix(in srgb,var(--acc) 22%,transparent);color:var(--lit);font:700 7px var(--f-hd)}
+.tbmenu .tbmsep{height:1px;margin:4px 6px;background:var(--line)}
 .toast{bottom:84px}
 @media (max-width:1050px){.dock{display:flex;max-width:calc(100% - 40px)}}
 body.saver .tbpop,body.saver .tbmenu{display:none!important}

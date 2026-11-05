@@ -406,12 +406,12 @@ addEventListener('keydown', e => { if (!saverOn && e.key.length === 1 && !e.ctrl
 listen('icons-ready', () => { iconRaw.clear(); iconThemed.clear(); loadApps(); });
 listen('apps-changed', () => loadApps());
 
-// ---------------------------------------------------------------- the bar across both screens
-// With Orbis full screen on the screen beside this one, its taskbar is one long bar across both: the main
-// screen sends the part that falls on this screen, and this page sends the clicks back (the main screen
-// does everything: launching, bringing windows up, the menus' actions).
+// ---------------------------------------------------------------- this screen's bar
+// With Orbis full screen on another screen, this screen has its own bar with the windows open on it, as
+// Windows' taskbar does: the main screen works out the buttons and sends them, and this page sends the clicks
+// back (the main screen does everything: bringing windows up, the menus' actions).
 const myLabel = window.__TAURI__.webviewWindow.getCurrentWebviewWindow().label;
-document.body.insertAdjacentHTML('beforeend', '<nav class="dock span" id="dock" aria-label="Taskbar"></nav><div class="tbpop" id="tbpop" hidden></div><div class="tbmenu" id="tbmenu" role="menu" hidden></div>');
+document.body.insertAdjacentHTML('beforeend', '<nav class="dock" id="dock" aria-label="Taskbar"></nav><div class="tbpop" id="tbpop" hidden></div><div class="tbmenu" id="tbmenu" role="menu" hidden></div>');
 let half = { items: {} }, geoT = 0, popFor = null, popT = 0, hideT = 0;
 const sendGeo = () => window.__TAURI__.event.emit('bar-geo', { label: myLabel, x: screenX, y: screenY, w: innerWidth, h: innerHeight }).catch(() => {});
 const barDo = a => window.__TAURI__.event.emit('bar-do', a).catch(() => {});
@@ -419,10 +419,9 @@ listen('bar-ask', sendGeo);
 addEventListener('resize', () => { clearTimeout(geoT); geoT = setTimeout(sendGeo, 300); });
 setTimeout(sendGeo, 300);
 listen('bar-half', e => {
-  const p = e.payload || {}, d = $('dock'), on = p.label === myLabel && !!p.html;
-  half = on ? p : { items: {} };
-  d.innerHTML = on ? p.html : '';
-  d.classList.toggle('sl', on && p.side === 'left'); d.classList.toggle('sr', on && p.side === 'right');
+  const b = ((e.payload || {}).bars || {})[myLabel], d = $('dock'), on = !!(b && b.html);
+  half = on ? b : { items: {} };
+  d.innerHTML = on ? b.html : '';
   document.body.classList.toggle('barhalf', on);
   if (!on) { $('tbpop').hidden = true; $('tbmenu').hidden = true; popFor = null; }
   else if (popFor) showPop(popFor);
@@ -452,13 +451,52 @@ $('tbpop').addEventListener('click', e => {
 $('dock').addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });
 $('dock').addEventListener('auxclick', e => { const b = e.target.closest('[data-tb]'); if (b && e.button === 1) barDo({ act: 'click', key: b.dataset.tb, button: 1 }); });
 $('dock').addEventListener('click', e => { const b = e.target.closest('[data-tb]'); if (b) barDo({ act: 'click', key: b.dataset.tb, shift: e.shiftKey }); });
-$('dock').addEventListener('contextmenu', e => {
+// the right-click menu, as on the main screen: the app's recent files at the top (fetched here), then the
+// main screen's actions for it
+const FILE_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.5h5.2L12.5 4.8v9.7h-8.5z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M9 1.7v3.3h3.3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>';
+const jumpsMemo = new Map(), fileIcons = new Map();
+function jumpsFor(id) {
+  if (!id) return Promise.resolve([]);
+  const c = jumpsMemo.get(id); if (c && Date.now() - c.at < 30000) return c.p;
+  const p = invoke('jump_list', { appId: id }).catch(() => []);
+  jumpsMemo.set(id, { at: Date.now(), p }); return p;
+}
+const menuHtml = (menu, jumps) => (jumps.length ? '<div class="tbmh">Recent</div>' + jumps.map((j, i) => `<button type="button" class="tbmj" data-tj="${i}" title="${esc(j.path)}"><i class="tbmi" data-ic="${esc(j.path)}">${FILE_SVG}</i><span dir="auto">${esc(j.name)}</span></button>`).join('') + '<i class="tbmsep"></i>' : '')
+  + menu.map(([k, l, ic]) => `<button type="button" data-tm="${esc(k)}"><i class="tbmi">${ic || ''}</i><span dir="auto">${esc(l)}</span></button>`).join('');
+function menuIcons(m) {
+  const els = [...m.querySelectorAll('[data-ic]')], want = [...new Set(els.map(e => e.dataset.ic))].filter(k => !fileIcons.has(k));
+  const put = () => els.forEach(e => { const u = fileIcons.get(e.dataset.ic); if (u) e.innerHTML = `<img src="${u}" alt="">`; });
+  put();
+  if (want.length) { want.forEach(k => fileIcons.set(k, '')); invoke('taskbar_icons', { keys: want }).then(r => { for (const k in r) fileIcons.set(k, r[k]); put(); }).catch(() => {}); }
+}
+let menuJumps = [];
+$('dock').addEventListener('contextmenu', async e => {
   const b = e.target.closest('[data-tb]'), it = b && half.items[b.dataset.tb]; if (!it) return;
-  const m = $('tbmenu');
-  m.innerHTML = `<div class="tbmh">${esc(it.name)}</div>` + it.menu.map(([k, l]) => `<button type="button" data-tm="${esc(k)}">${esc(l)}</button>`).join('');
-  m.dataset.key = b.dataset.tb; m.hidden = false; anchor(b, m); $('tbpop').hidden = true; popFor = null;
+  const m = $('tbmenu'), key = b.dataset.tb;
+  $('tbpop').hidden = true; popFor = null; menuJumps = [];
+  m.dataset.key = key; m.innerHTML = menuHtml(it.menu, []); m.hidden = false; anchor(b, m);
+  const j = await jumpsFor(it.jump);
+  if (m.hidden || m.dataset.key !== key || !j.length) return;
+  menuJumps = j; m.innerHTML = menuHtml(it.menu, j); anchor(b, m); menuIcons(m);
 });
-$('tbmenu').addEventListener('click', e => { const b = e.target.closest('[data-tm]'), m = $('tbmenu'); if (!b) return; m.hidden = true; barDo({ act: 'menu', key: m.dataset.key, k: b.dataset.tm }); });
+$('dock').addEventListener('mouseover', e => { const b = e.target.closest('[data-tb]'), it = b && half.items[b.dataset.tb]; if (it) jumpsFor(it.jump); });
+$('tbmenu').addEventListener('click', e => {
+  const m = $('tbmenu'), j = e.target.closest('[data-tj]');
+  if (j) { const x = menuJumps[+j.dataset.tj]; m.hidden = true; if (x) invoke('jump_open', { path: x.path, args: x.args }).catch(() => {}); return; }
+  const b = e.target.closest('[data-tm]'); if (!b) return;
+  m.hidden = true; barDo({ act: 'menu', key: m.dataset.key, k: b.dataset.tm });
+});
+addEventListener('keydown', e => {
+  const m = $('tbmenu'); if (m.hidden) return;
+  if (e.key === 'Escape') m.hidden = true;
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    const bs = [...m.querySelectorAll('button')], i = bs.indexOf(document.activeElement);
+    const n = e.key === 'ArrowDown' ? (i + 1) % bs.length : (i <= 0 ? bs.length : i) - 1;
+    if (bs[n]) bs[n].focus();
+  } else return;
+  e.preventDefault(); e.stopImmediatePropagation();
+}, true);
+addEventListener('blur', () => { $('tbmenu').hidden = true; });
 addEventListener('mousedown', e => { if (!e.target.closest('#tbmenu')) $('tbmenu').hidden = true; }, true);
 
 paintSky(); loadStatus(); loadApps(); tickClock(); tickStats(); refreshToday();

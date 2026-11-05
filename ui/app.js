@@ -953,7 +953,7 @@ const iconHtml = a => { const u = iconThemed.get(themeKey + '|' + a.id); return 
 // a new window. Right-click: new window, pin, close. Rust (taskbar.rs) follows Windows' own taskbar messages.
 let dockApps = [], tbWins = [], tbItems = [], tbFolders = [], tbTools = [], tbWinPins = 0;
 const tbSame = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
-const tbWinPin = a => { const i = dockApps.indexOf(a); return i >= 0 && i < tbWinPins; };
+const tbWinPin = a => dockApps.slice(0, tbWinPins).some(x => tbSame(x.id, a.id));
 // a pinned app's icon key: its program when Windows pinned a program's path, else its Start-menu entry
 const tbAppKey = id => /^[a-z]:\\/i.test(id) ? id : 'shell:AppsFolder\\' + id;
 const tbIcon = new Map();                       // program path or shell:AppsFolder\<id> -> PNG ('' when none)
@@ -991,22 +991,25 @@ function tbTimersMark() {
   if (sig !== tbTmSig) { renderDock(); return; }
   const b = $('dock').querySelector('[data-tb="tool:timers"]'); if (b) b.title = tbTimerTip(s);
 }
-function tbBuild() {
-  const tools = TB_TOOLS.map(t => ({ key: t.key, tool: t, name: t.name, wins: [] }));
-  const items = dockApps.map(a => ({ key: 'app:' + a.id, app: a, wins: [] })), folders = [];
-  for (const w of tbWins) {
+// one screen's buttons. The main screen's bar has the essentials and the pinned apps (with their windows that
+// are on this screen); the other screen's bar has only what is open over there (`pre` keeps its keys apart).
+function tbGroup(wins, main, pre = '') {
+  const tools = TB_TOOLS.map(t => ({ key: pre + t.key, tool: t, name: t.name, wins: [] }));
+  const items = main ? dockApps.map(a => ({ key: 'app:' + a.id, app: a, wins: [] })) : [], folders = [];
+  for (const w of wins) {
     const tl = tools.find(t => t.tool.match && t.tool.match(w));
     if (tl) { tl.wins.push(w); continue; }
-    if (w.folder) { folders.push({ key: 'dir:' + w.hwnd, folder: w.folder, wins: [w] }); continue; }
+    if (w.folder) { folders.push({ key: pre + 'dir:' + w.hwnd, folder: w.folder, wins: [w] }); continue; }
     // its app by the Start menu's id, else a pin whose id is the window's own app id or program
     let it = (w.app_id && items.find(i => i.app && tbSame(i.app.id, w.app_id))) || items.find(i => i.app && (tbSame(i.app.id, w.aumid) || tbSame(i.app.id, w.exe)))
       || items.find(i => !w.app_id && i.group === w.group);
-    if (!it) { it = { key: 'grp:' + (w.app_id || w.group), group: w.group, app: w.app_id ? { id: w.app_id, name: w.name, pinned: w.pinned } : null, name: w.name, wins: [] }; items.push(it); }
+    if (!it) { it = { key: pre + 'grp:' + (w.app_id || w.group), group: w.group, app: w.app_id ? { id: w.app_id, name: w.name, pinned: w.pinned } : null, name: w.name, wins: [] }; items.push(it); }
     it.wins.push(w);
   }
-  tbTools = tools; tbItems = items; tbFolders = folders;
+  return { tools: main ? tools : tools.filter(t => t.wins.length), items, folders };
 }
-const tbFind = key => tbTools.find(i => i.key === key) || tbItems.find(i => i.key === key) || tbFolders.find(i => i.key === key);
+const tbFar = new Map();                        // the other screens' buttons, by key
+const tbFind = key => tbTools.find(i => i.key === key) || tbItems.find(i => i.key === key) || tbFolders.find(i => i.key === key) || tbFar.get(key);
 const tbName = it => it.folder ? it.folder.split('\\').filter(Boolean).pop() || it.folder : (it.app ? it.app.name : it.name);
 function tbIconHtml(it) {
   if (it.tool) { const live = it.tool.icon && tbIcon.get(it.tool.icon); return live ? `<img src="${live}" alt="">` : it.tool.svg; }
@@ -1015,7 +1018,10 @@ function tbIconHtml(it) {
   return src ? `<img src="${src}" alt="">` : `<span class="tbb">${esc(initials(tbName(it)))}</span>`;
 }
 function renderDock() {
-  tbBuild();
+  // each window goes on the bar of the screen it is on: this screen's, or an other-screen view's
+  const views = tbViews(), mine = [], far = new Map(views.map(v => [v.label, []]));
+  for (const w of tbWins) { const v = views.find(v => tbOnView(w, v.g)); (v ? far.get(v.label) : mine).push(w); }
+  const g = tbGroup(mine, true); tbTools = g.tools; tbItems = g.items; tbFolders = g.folders;
   const btn = it => {
     const n = it.wins.reduce((s, w) => s + unread(w), 0), act = it.wins.some(w => w.active);
     let flash = it.wins.some(w => w.flashing), on = it.wins.length > 0, extra = '';
@@ -1029,67 +1035,49 @@ function renderDock() {
     return `<button type="button" class="${cls}" data-tb="${esc(it.key)}" title="${esc(tip)}" aria-label="${esc(tip)}">${tbIconHtml(it)}${n ? `<b class="tbn">${n > 99 ? '99+' : n}</b>` : flash ? '<b class="tbn dot"></b>' : extra}<i class="tbline"></i></button>`;
   };
   const folder = it => `<button type="button" class="tbf${it.wins[0].active ? ' front' : ''}" data-tb="${esc(it.key)}" title="${esc(it.folder)}"><svg width="16" height="14" viewBox="0 0 16 14" aria-hidden="true"><path d="M1 2.5A1.5 1.5 0 0 1 2.5 1h3.4l1.6 1.8h6A1.5 1.5 0 0 1 15 4.3v7.2A1.5 1.5 0 0 1 13.5 13h-11A1.5 1.5 0 0 1 1 11.5z" fill="#f2c55c"/><path d="M1 5h14v6.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 11.5z" fill="#ffd66e"/></svg><span dir="auto">${esc(tbName(it))}</span><i class="tbline"></i></button>`;
-  const fixed = tbItems.filter(i => i.key.startsWith('app:')), others = tbItems.filter(i => !i.key.startsWith('app:'));
-  const node = f => it => ({ h: f(it), k: it.key });
-  tbLay([...tbTools.map(node(btn)), TB_SEP, ...fixed.map(node(btn)), ...(others.length ? [TB_SEP, ...others.map(node(btn))] : []),
-    ...(tbFolders.length ? [TB_SEP, ...tbFolders.map(node(folder))] : [])]);
+  // essentials | pinned | other open apps | folders, a thin line between the groups there are
+  const html = g => {
+    const fixed = g.items.filter(i => i.key.startsWith('app:')), others = g.items.filter(i => !i.key.startsWith('app:'));
+    return [g.tools.map(btn), fixed.map(btn), others.map(btn), g.folders.map(folder)].filter(x => x.length).map(x => x.join('')).join('<i class="tbsep"></i>');
+  };
+  $('dock').innerHTML = html(g);
+  tbFar.clear();
+  const bars = {};
+  for (const [label, ws] of far) {
+    const fg = tbGroup(ws, false, label + '|'), all = [...fg.tools, ...fg.items, ...fg.folders];
+    all.forEach(it => tbFar.set(it.key, it));
+    bars[label] = { html: html(fg), items: Object.fromEntries(all.map(it => [it.key, tbPack(it)])) };
+  }
+  tbSend(bars);
   // icons of apps the Start menu doesn't have: from the program itself
   // (and a pinned app's, from its Start-menu entry or program, when the saved icons have none)
-  const bare = tbItems.filter(i => i.app && iconRaw.has(i.app.id) && !iconRaw.get(i.app.id)).map(i => tbAppKey(i.app.id));
+  const bare = [...tbItems, ...tbFar.values()].filter(i => i.app && iconRaw.has(i.app.id) && !iconRaw.get(i.app.id)).map(i => tbAppKey(i.app.id));
   const want = [...new Set([...TB_TOOLS.map(t => t.icon), ...tbWins.filter(w => !(w.app_id && iconRaw.get(w.app_id))).map(tbKeyOf), ...bare])].filter(k => k && !tbIcon.has(k));
   if (want.length) { want.forEach(k => tbIcon.set(k, '')); invoke('taskbar_icons', { keys: want }).then(m => { for (const k in m) tbIcon.set(k, m[k]); renderDock(); }).catch(() => {}); }
-  const ids = [...new Set(tbItems.filter(i => i.app && !iconRaw.has(i.app.id)).map(i => i.app))];
+  const ids = [...new Set([...tbItems, ...tbFar.values()].filter(i => i.app && !iconRaw.has(i.app.id)).map(i => i.app))];
   if (ids.length) ensureIcons(ids).then(renderDock);
   if (!$('tbpop').hidden && tbPopFor) tbShowPop(tbPopFor, true);
   tbRoom();
 }
-// ---- one bar across two screens: with Orbis full screen here and its other-screen view right beside it,
-// the bar is one long bar centred on the seam between the screens. This page draws its half up to the
-// screen's edge and sends the rest to the other screen, which shows it and sends its clicks back here.
-const TB_SEP = { h: '<i class="tbsep"></i>' };
+// ---- a bar on each screen: with Orbis full screen here and its other-screen view on another screen, that
+// screen has its own bar with the windows open on it (as Windows' taskbar does on every screen). This page
+// works out both and sends the other screen its buttons; that page shows them and sends its clicks back here.
 const tbGeo = new Map();                        // the other screens' views: label -> {x, y, w, h}
 let tbSent = '', tbRT = 0;
-function tbNeighbour() {
-  try { if (!kiosk || saverOn || !document.body.classList.contains('others')) return null; } catch { return null; }
-  const x0 = screenX, x1 = screenX + innerWidth, y0 = screenY, y1 = screenY + innerHeight;
-  let left = null;
-  for (const [label, g] of tbGeo) {
-    if (g.y >= y1 || g.y + g.h <= y0) continue;              // beside this screen, not above or below it
-    if (Math.abs(g.x - x1) <= 4) return { label, side: 'right' };
-    if (Math.abs(g.x + g.w - x0) <= 4) left = left || { label, side: 'left' };
-  }
-  return left;
+function tbViews() {
+  try { if (!kiosk || saverOn || !document.body.classList.contains('others')) return []; } catch { return []; }
+  const me = { x: screenX, y: screenY, w: innerWidth, h: innerHeight };
+  return [...tbGeo].map(([label, g]) => ({ label, g })).filter(v => !tbInside(v.g.x + v.g.w / 2, v.g.y + v.g.h / 2, me));
 }
-function tbLay(nodes) {
-  const d = $('dock'), nb = tbNeighbour();
-  d.classList.remove('span', 'sl', 'sr');
-  d.innerHTML = nodes.map(n => n.h).join('');
-  let far = [];
-  if (nb) {                                                    // split where half the bar's length falls
-    const ws = [...d.children].map(c => c.offsetWidth + 3), total = ws.reduce((a, b) => a + b, 0);
-    let k = 0, acc = 0;
-    while (k < ws.length && acc + ws[k] / 2 < total / 2) acc += ws[k++];
-    const trim = a => { while (a[0] === TB_SEP) a.shift(); while (a[a.length - 1] === TB_SEP) a.pop(); return a; };
-    const first = trim(nodes.slice(0, k)), second = trim(nodes.slice(k));
-    const mine = nb.side === 'right' ? first : second;
-    far = nb.side === 'right' ? second : first;
-    if (far.length) { d.innerHTML = mine.map(n => n.h).join(''); d.classList.add('span', nb.side === 'right' ? 'sr' : 'sl'); }
-  }
-  document.body.classList.toggle('tbsl', d.classList.contains('sl'));
-  tbSend(nb, far);
-}
-function tbSend(nb, far) {
-  const items = {};
-  for (const n of far) {
-    const it = n.k && tbFind(n.k); if (!it) continue;
-    items[n.k] = { name: tbName(it), menu: tbMenu(it), wins: it.wins.map(w => ({ hwnd: w.hwnd, title: w.title, active: w.active, minimized: w.minimized, flashing: w.flashing })) };
-  }
-  const on = !!(nb && far.length);
-  const p = { label: on ? nb.label : null, side: on ? (nb.side === 'right' ? 'left' : 'right') : '', html: on ? far.map(n => n.h).join('') : '', items };
-  const sig = JSON.stringify(p);
+const tbInside = (x, y, r) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+// on that view's screen: the middle of the window's screen falls inside it
+const tbOnView = (w, g) => !!w.mon && w.mon[2] > 0 && tbInside(w.mon[0] + w.mon[2] / 2, w.mon[1] + w.mon[3] / 2, g);
+const tbPack = it => ({ name: tbName(it), menu: tbMenu(it), jump: tbJumpId(it), wins: it.wins.map(w => ({ hwnd: w.hwnd, title: w.title, active: w.active, minimized: w.minimized, flashing: w.flashing })) });
+function tbSend(bars) {
+  const sig = JSON.stringify(bars);
   if (sig === tbSent) return;
   tbSent = sig;
-  window.__TAURI__.event.emit('bar-half', p).catch(() => {});
+  window.__TAURI__.event.emit('bar-half', { bars }).catch(() => {});
 }
 listen('bar-geo', e => { const g = e.payload; if (!g || !g.label) return; g.gone ? tbGeo.delete(g.label) : tbGeo.set(g.label, g); renderDock(); });
 listen('bar-do', e => {                                         // a click on the other screen's half
@@ -1139,6 +1127,7 @@ $('dock').addEventListener('mouseover', e => {
   if (!b) return;
   if (tbPopFor === b.dataset.tb) return;
   clearTimeout(tbPopT); tbPopT = setTimeout(() => tbShowPop(b.dataset.tb), $('tbpop').hidden ? 450 : 60);
+  const hov = tbFind(b.dataset.tb); if (hov) tbJumpsFor(tbJumpId(hov));   // the menu's recent files, ready before a right-click
 });
 const tbLeave = () => { clearTimeout(tbPopT); tbHideT = setTimeout(() => { $('tbpop').hidden = true; tbPopFor = null; }, 300); };
 $('dock').addEventListener('mouseleave', tbLeave);
@@ -1151,25 +1140,74 @@ $('tbpop').addEventListener('click', e => {
 $('dock').addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });   // no autoscroll
 $('dock').addEventListener('auxclick', e => { const b = e.target.closest('[data-tb]'); if (b && e.button === 1) tbClick(tbFind(b.dataset.tb), e); });
 $('dock').onclick = e => { const b = e.target.closest('[data-tb]'); if (b) { const it = tbFind(b.dataset.tb); if (it) tbClick(it, e); } };
-$('dock').addEventListener('contextmenu', e => {
-  const b = e.target.closest('[data-tb]'); if (!b) return; e.preventDefault();
-  const it = tbFind(b.dataset.tb); if (!it) return;
-  const m = $('tbmenu');
-  m.innerHTML = `<div class="tbmh">${esc(tbName(it))}</div>` + tbMenu(it).map(([k, l]) => `<button type="button" data-tm="${k}">${esc(l)}</button>`).join('');
-  m.dataset.key = it.key; m.hidden = false; tbAnchor(b, m); $('tbpop').hidden = true; tbPopFor = null;
-});
+// the right-click menu, as Windows' taskbar has it: the app's recent files (Windows' jump list for it) at the
+// top, then the app itself, pin, close - each with its icon. It opens at once: the recent files are fetched
+// while the pointer rests on a button, so they are usually there already; Esc, a click elsewhere or leaving
+// Orbis closes it, and the arrow keys move through it.
+const TBM = {
+  file: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.5h5.2L12.5 4.8v9.7h-8.5z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M9 1.7v3.3h3.3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>',
+  pin: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 1.8h4l-.6 4.4 2.4 2.3H4.2l2.4-2.3zM8 8.5v6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/></svg>',
+  copy: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8.5" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M3 11V3a1.5 1.5 0 0 1 1.5-1.5H10" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>',
+  close: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
+};
+const tbJumps = new Map();                      // app id -> { at, p: Promise<[{name, path, args}]> }
+const tbJumpId = it => it.folder || it.tool ? '' : (it.app && it.app.id) || (it.wins[0] && it.wins[0].aumid) || '';
+function tbJumpsFor(id) {
+  if (!id) return Promise.resolve([]);
+  const c = tbJumps.get(id); if (c && Date.now() - c.at < 30000) return c.p;
+  const p = invoke('jump_list', { appId: id }).catch(() => []);
+  tbJumps.set(id, { at: Date.now(), p }); return p;
+}
+// [key, label, icon html]: the bottom part of the menu
 function tbMenu(it) {
   const n = it.wins.length, out = [];
-  if (!it.folder || n) out.push(['new', it.tool && it.tool.newLabel || 'New window']);
-  if (it.app && !it.folder && !tbWinPin(it.app)) out.push(['pin', it.app.pinned ? 'Unpin from the bar' : 'Pin to the bar']);   // Windows' pins: from Windows' taskbar
-  if (it.folder) out.push(['copy', 'Copy the path']);
-  if (n) out.push(['close', n > 1 ? `Close all ${n} windows` : 'Close window']);
+  if (!it.folder || n) out.push(['new', it.tool ? it.tool.newLabel || it.tool.name : it.folder ? 'New window' : tbName(it), it.folder ? TBM.file : tbIconHtml(it)]);
+  if (it.app && !it.folder && !tbWinPin(it.app)) out.push(['pin', it.app.pinned ? 'Unpin from the bar' : 'Pin to the bar', TBM.pin]);   // Windows' pins: from Windows' taskbar
+  if (it.folder) out.push(['copy', 'Copy the path', TBM.copy]);
+  if (n) out.push(['close', n > 1 ? `Close all ${n} windows` : 'Close window', TBM.close]);
   return out;
 }
+const tbMenuHtml = (menu, jumps) => (jumps.length ? '<div class="tbmh">Recent</div>' + jumps.map((j, i) => `<button type="button" class="tbmj" data-tj="${i}" title="${esc(j.path)}"><i class="tbmi" data-ic="${esc(j.path)}">${TBM.file}</i><span dir="auto">${esc(j.name)}</span></button>`).join('') + '<i class="tbmsep"></i>' : '')
+  + menu.map(([k, l, ic]) => `<button type="button" data-tm="${esc(k)}"><i class="tbmi">${ic || ''}</i><span dir="auto">${esc(l)}</span></button>`).join('');
+// the recent files' own icons, once Windows has them
+function tbMenuIcons(m) {
+  const els = [...m.querySelectorAll('[data-ic]')], want = [...new Set(els.map(e => e.dataset.ic))].filter(k => !tbIcon.has(k));
+  const put = () => els.forEach(e => { const u = tbIcon.get(e.dataset.ic); if (u) e.innerHTML = `<img src="${u}" alt="">`; });
+  put();
+  if (want.length) { want.forEach(k => tbIcon.set(k, '')); invoke('taskbar_icons', { keys: want }).then(r => { for (const k in r) tbIcon.set(k, r[k]); put(); }).catch(() => {}); }
+}
+let tbMenuJumps = [];
+async function tbOpenMenu(b, it) {
+  const m = $('tbmenu'), menu = tbMenu(it), id = tbJumpId(it), key = it.key;
+  $('tbpop').hidden = true; tbPopFor = null;
+  m.dataset.key = key; tbMenuJumps = [];
+  m.innerHTML = tbMenuHtml(menu, []); m.hidden = false; tbAnchor(b, m);
+  const j = await tbJumpsFor(id);
+  if (m.hidden || m.dataset.key !== key || !j.length) return;
+  tbMenuJumps = j; m.innerHTML = tbMenuHtml(menu, j); tbAnchor(b, m); tbMenuIcons(m);
+}
+$('dock').addEventListener('contextmenu', e => {
+  const b = e.target.closest('[data-tb]'); if (!b) return; e.preventDefault();
+  const it = tbFind(b.dataset.tb); if (it) tbOpenMenu(b, it);
+});
 $('tbmenu').addEventListener('click', e => {
-  const b = e.target.closest('[data-tm]'), m = $('tbmenu'); if (!b) return;
+  const m = $('tbmenu'), j = e.target.closest('[data-tj]');
+  if (j) { const x = tbMenuJumps[+j.dataset.tj]; m.hidden = true; if (x) invoke('jump_open', { path: x.path, args: x.args }).catch(err => toast(String(err))); return; }
+  const b = e.target.closest('[data-tm]'); if (!b) return;
   const it = tbFind(m.dataset.key); m.hidden = true; if (it) tbDo(it, b.dataset.tm);
 });
+// keys inside the menu: Esc closes it, the arrows move through it (Enter runs the one in focus)
+function tbMenuKeys(e, m) {
+  if (m.hidden) return false;
+  if (e.key === 'Escape') { m.hidden = true; return true; }
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return false;
+  const bs = [...m.querySelectorAll('button')], i = bs.indexOf(document.activeElement);
+  const n = e.key === 'ArrowDown' ? (i + 1) % bs.length : (i <= 0 ? bs.length : i) - 1;
+  if (bs[n]) bs[n].focus();
+  return true;
+}
+addEventListener('keydown', e => { if (tbMenuKeys(e, $('tbmenu'))) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+addEventListener('blur', () => { $('tbmenu').hidden = true; });
 function tbDo(it, k) {
   if (k === 'new') tbNew(it);
   else if (k === 'pin') togglePin(it.app);

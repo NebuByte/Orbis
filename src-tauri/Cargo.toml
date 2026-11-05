@@ -41,7 +41,9 @@ windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_System_Com
   # Orbis Explorer: Explorer's clipboard format and Windows' own menus
   "Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_Shell_Common",
   # the bar copies the apps pinned to Windows' taskbar (read through UI Automation)
-  "Win32_UI_Accessibility"] }
+  "Win32_UI_Accessibility",
+  # the bar's menus: an app's jump list (its shortcuts need the find-data type)
+  "Win32_Storage_FileSystem"] }
 
 [profile.release]
 opt-level = 3
