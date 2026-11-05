@@ -21,8 +21,13 @@ static GEN: AtomicU64 = AtomicU64::new(0);
 static SAVER: AtomicBool = AtomicBool::new(false);
 /// the Now playing card wants it until then (ms since 1970)
 static CARD_UNTIL: AtomicU64 = AtomicU64::new(0);
-/// a listening thread is running
-static RUNNING: AtomicBool = AtomicBool::new(false);
+/// the generation of the listening thread that is running (0: none). A thread that was told to stop may still
+/// be on its way out: it no longer counts, so a new start never waits on it.
+static LIVE: AtomicU64 = AtomicU64::new(0);
+fn listening() -> bool {
+    let live = LIVE.load(Ordering::SeqCst);
+    live != 0 && live == GEN.load(Ordering::SeqCst)
+}
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
@@ -44,15 +49,16 @@ pub fn start(app: &AppHandle) {
 fn spawn(app: &AppHandle) {
     let gen = GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app.clone();
-    RUNNING.store(true, Ordering::SeqCst);
+    LIVE.store(gen, Ordering::SeqCst);
     std::thread::spawn(move || {
         if let Err(e) = listen(&app, gen) {
             eprintln!("music visualizer: {e}");
         }
+        // only this thread's own mark is cleared (a newer one may already be listening)
+        let _ = LIVE.compare_exchange(gen, 0, Ordering::SeqCst, Ordering::SeqCst);
         if GEN.load(Ordering::SeqCst) == gen {
-            RUNNING.store(false, Ordering::SeqCst);
+            let _ = app.emit("audio", Frame { bands: vec![0; BANDS], level: 0.0 });
         }
-        let _ = app.emit("audio", Frame { bands: vec![0; BANDS], level: 0.0 });
     });
 }
 
@@ -70,7 +76,8 @@ pub fn stop() {
 pub fn audio_card(on: bool, app: AppHandle) {
     if on {
         CARD_UNTIL.store(now_ms() + 9000, Ordering::SeqCst);
-        if !RUNNING.load(Ordering::SeqCst) {
+        // asked again every few seconds: a listener that ended (stopped, or the sound device changed) restarts
+        if !listening() {
             spawn(&app);
         }
     } else {
