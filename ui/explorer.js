@@ -281,14 +281,192 @@ function startRename(k, again) {
   inp.addEventListener('pointerdown', ev => ev.stopPropagation());
 }
 
+// ---------------------------------------------------------------- the right-click menu
+// Windows' own menu, read entry by entry (Open with, Send to, 7-Zip, WinRAR, Git, Defender... all there) and
+// drawn here in Orbis's colours. The menu appears where you clicked at once, its entries fill in as soon as
+// Windows has them (the programs that add entries are woken when the window opens, so that is quick), and it
+// closes on Esc, a click elsewhere or leaving the window. Arrows, Enter, Right/Left (submenus) and an entry's
+// underlined letter work as in Windows. For the folder's empty space, View / Sort by / Group by / Refresh are
+// Orbis's own (Windows' ones act on Explorer's own view, which isn't here).
+const MI = {
+  open: '<path d="M2.5 4.5h4l1.4 1.5h5.6v6.5H2.5z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>',
+  cut: '<circle cx="4.5" cy="11.5" r="2" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="11.5" cy="11.5" r="2" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M5.8 10 12 2.5M10.2 10 4 2.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>',
+  copy: '<rect x="5" y="5" width="8.5" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M3 11V3a1.5 1.5 0 0 1 1.5-1.5H10" fill="none" stroke="currentColor" stroke-width="1.2"/>',
+  paste: '<rect x="3" y="3" width="10" height="11.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 3V1.8h4V3" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M5.5 7.5h5M5.5 10h5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>',
+  delete: '<path d="M3 4.5h10M6.2 4.5V3h3.6v1.5M4.3 4.5l.7 9.5h6l.7-9.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>',
+  rename: '<path d="M2.5 13.5h3l7-7-3-3-7 7z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M8.5 4.5l3 3" stroke="currentColor" stroke-width="1.2"/>',
+  properties: '<path d="M8 2.2v1.6M8 12.2v1.6M2.2 8h1.6M12.2 8h1.6M3.9 3.9l1.1 1.1M11 11l1.1 1.1M3.9 12.1 5 11M11 5l1.1-1.1" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><circle cx="8" cy="8" r="2.6" fill="none" stroke="currentColor" stroke-width="1.2"/>',
+  link: '<path d="M6.5 9.5 9.5 6.5M7 4.5l1.3-1.3a2.6 2.6 0 0 1 3.7 3.7L10.7 8.2M9 11.5l-1.3 1.3a2.6 2.6 0 0 1-3.7-3.7l1.3-1.3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>',
+  pin: '<path d="M6 1.8h4l-.6 4.4 2.4 2.3H4.2l2.4-2.3zM8 8.5v6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>',
+  path: '<path d="M3 4h10M3 8h10M3 12h6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>',
+  send: '<path d="M2.5 8h9M8.5 4.5 12 8l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>',
+  with: '<rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 8h4M8 6v4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>',
+  share: '<circle cx="4" cy="8" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="12" cy="4" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="12" cy="12" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="m5.6 7.2 4.8-2.4M5.6 8.8l4.8 2.4" stroke="currentColor" stroke-width="1.1"/>',
+  newi: '<path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>',
+  view: '<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="9" y="9" width="4.5" height="4.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/>',
+  sort: '<path d="M5 2.5v11M2.5 11 5 13.5 7.5 11M11 13.5v-11M8.5 5 11 2.5 13.5 5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>',
+  refresh: '<path d="M12.8 6.2A5 5 0 1 0 13 9.5M13 2.8v3.6H9.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>',
+  eye: '<path d="M1.8 8S4.2 3.8 8 3.8 14.2 8 14.2 8 11.8 12.2 8 12.2 1.8 8 1.8 8z" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="8" cy="8" r="1.9" fill="none" stroke="currentColor" stroke-width="1.2"/>',
+  check: '<path d="m3.5 8.2 3 3 6-6.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
+  eject: '<path d="M8 3 13 9H3zM3 12h10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>',
+};
+const mIco = k => `<svg viewBox="0 0 16 16" aria-hidden="true">${MI[k]}</svg>`;
+// Windows' entries that have no picture get one of these, by their command name or their words
+const VERB_ICON = { open: 'open', opennewwindow: 'open', opennewtab: 'open', explore: 'open', cut: 'cut', copy: 'copy', paste: 'paste', pastelink: 'link', delete: 'delete', rename: 'rename', properties: 'properties', link: 'link', pintohome: 'pin', copyaspath: 'path', eject: 'eject', Windows_Share: 'share' };
+const TEXT_ICON = [[/^send to$/i, 'send'], [/^open with/i, 'with'], [/^new$/i, 'newi'], [/^(give access|share)/i, 'share'], [/^pin to/i, 'pin'], [/^copy as path/i, 'path'], [/^eject/i, 'eject']];
+const mIconOf = it => {
+  if (it.icon) return `<img src="${it.icon}" alt="">`;
+  const k = VERB_ICON[it.verb] || (TEXT_ICON.find(([r]) => r.test(it.text.replace(/&/g, ''))) || [])[1];
+  return k ? mIco(k) : '';
+};
+// "&Open" -> the words with the access letter underlined (and the letter itself); "Copy\tCtrl+C" -> a shortcut on the right
+function mLabel(text) {
+  const [main, keys] = text.split('\t');
+  let key = '', out = '';
+  for (let i = 0; i < main.length; i++) {
+    const c = main[i];
+    if (c === '&' && main[i + 1] === '&') { out += '&amp;'; i++; }
+    else if (c === '&' && i + 1 < main.length) { key = key || main[i + 1].toLowerCase(); out += `<u>${esc(main[i + 1])}</u>`; i++; }
+    else out += esc(c);
+  }
+  return { html: out, key, keys: keys || '' };
+}
+let xm = null;
+// the right button going down starts reading the menu; it shows when the button comes up (a head start)
+let mPre = null;
+function mPrefetch(paths, shift) {
+  const t = T(); if (!t.path && !paths.length) return;
+  const key = JSON.stringify([paths, t.path, shift]);
+  mPre = { key, at: Date.now(), p: invoke('fs_menu_items', { paths, folder: t.path, extended: shift }) };
+  mPre.p.catch(() => {});
+}                                   // the menu open now: { token, paths, levels: [el...] }
+const OWN_VIEW = /^(view|sort by|group by|refresh|customi[sz]e this folder\.*)$/i;
+function ownItems(paths) {
+  if (paths.length) return [];
+  return [
+    { own: 'view', text: 'View', sub: [{ own: 'v:list', text: 'List', on: view === 'list' }, { own: 'v:grid', text: 'Icons', on: view === 'grid' }] },
+    { own: 'sort', text: 'Sort by', sub: [['name', 'Name'], ['mtime', 'Date modified'], ['type', 'Type'], ['size', 'Size']].map(([k, n]) => ({ own: 's:' + k, text: n, on: T().sort.k === k })) },
+    { own: 'hidden', text: 'Show hidden items', on: hidden },
+    { own: 'refresh', text: 'Refresh' },
+    { sep: true },
+  ];
+}
+function mItemHtml(it, i) {
+  if (it.sep) return '<i class="xmsep"></i>';
+  const l = mLabel(it.text), ic = it.own ? (it.on != null && !it.sub ? (it.on ? mIco('check') : '') : mIco({ view: 'view', sort: 'sort', hidden: 'eye', refresh: 'refresh' }[it.own] || 'view')) : mIconOf(it);
+  return `<button type="button" class="xmi${it.bold ? ' def' : ''}${it.sub ? ' has' : ''}" data-mi="${i}"${it.off ? ' disabled' : ''}${l.key ? ` data-key="${esc(l.key)}"` : ''}><i class="xmic">${ic}</i><span>${l.html}</span>${l.keys ? `<small>${esc(l.keys)}</small>` : ''}${it.sub ? '<b class="xmarr">›</b>' : ''}</button>`;
+}
+function mLevel(list, x, y, depth, from) {
+  const el = document.createElement('div');
+  el.className = 'xmenu'; el.setAttribute('role', 'menu');
+  el.innerHTML = list.map(mItemHtml).join('');
+  el._list = list; el._depth = depth;
+  document.body.appendChild(el);
+  // keep it on the screen: flip left of the parent (or the pointer) and up when it would run off
+  const w = el.offsetWidth, h = el.offsetHeight;
+  let left = x, top = y;
+  if (left + w > innerWidth - 6) left = from ? from.left - w + 4 : Math.max(6, x - w);
+  if (top + h > innerHeight - 6) top = Math.max(6, (from ? from.bottom : y) - h);
+  el.style.left = left + 'px'; el.style.top = top + 'px';
+  return el;
+}
+function mClose() {
+  if (!xm) return;
+  xm.levels.forEach(l => l.remove()); clearTimeout(xm.subT); xm = null;
+}
+function mTrim(depth) { while (xm && xm.levels.length > depth + 1) xm.levels.pop().remove(); }
+function mOpenSub(btn) {
+  const lv = btn.closest('.xmenu'), d = lv._depth, it = lv._list[+btn.dataset.mi];
+  if (!it || !it.sub) return;
+  if (xm.levels[d + 1] && xm.levels[d + 1]._from === btn) return;
+  mTrim(d);
+  const r = btn.getBoundingClientRect();
+  const sub = mLevel(it.sub, r.right - 4, r.top - 5, d + 1, r);
+  sub._from = btn; xm.levels.push(sub);
+  lv.querySelectorAll('.xmi.open').forEach(b => b.classList.remove('open')); btn.classList.add('open');
+}
+const mIsDir = p => /^[a-z]:\\?$/i.test(p) || places.folders.some(f => f[1].toLowerCase() === p.toLowerCase()) || items.some(e => e.dir && pathOf(e).toLowerCase() === p.toLowerCase());
+async function mRun(it) {
+  const m = xm; mClose();
+  if (!m || !it) return;
+  if (it.own) {
+    if (it.own.startsWith('v:')) setView(it.own.slice(2));
+    else if (it.own.startsWith('s:')) { const k = it.own.slice(2), t = T(); t.sort = { k, d: t.sort.k === k ? -t.sort.d : (k === 'name' || k === 'type' ? 1 : -1) }; render(true); }
+    else if (it.own === 'hidden') act('hidden');
+    else if (it.own === 'refresh') load(true);
+    return;
+  }
+  // a folder or drive opens here (Windows would open its own Explorer), several in new tabs
+  const dirs = m.paths.length && m.paths.every(mIsDir);
+  if (dirs && (it.verb === 'open' || it.verb === 'explore')) { if (m.paths.length === 1) go(m.paths[0]); else { m.paths.forEach(p => newTab(p)); switchTab(tabs.length - 1); renderTabs(); } return; }
+  if (dirs && it.verb === 'opennewwindow') { m.paths.forEach(p => invoke('explorer_open', { path: p }).catch(e => toast(String(e)))); return; }
+  let verb = '';
+  try { verb = await invoke('fs_menu_run', { token: m.token, id: it.id }); } catch (e) { toast(String(e)); return; }
+  if (verb === 'rename' && m.paths.length === 1) startRename(m.paths[0].replace(/\\$/, '').split('\\').pop().toLowerCase());
+  else if (verb === 'cut' || verb === 'copy') { cutSet = new Set(verb === 'cut' ? m.paths.map(p => p.toLowerCase()) : []); refreshMarks(); }
+  else setTimeout(() => load(true), 400);
+}
 // Windows' right-click menu, for the selection or the folder's empty space (Shift: the extended one)
 async function menu(paths, ev) {
   const t = T(); if (!t.path && !paths.length) return;
-  let verb = '';
-  try { verb = await invoke('fs_menu', { paths, folder: t.path, extended: ev.shiftKey }); } catch (e) { toast(String(e)); return; }
-  if (verb === 'rename' && paths.length === 1) startRename(paths[0].split('\\').pop().toLowerCase());
-  else if (verb) setTimeout(() => load(true), 400);
+  mClose();
+  const x = ev.clientX, y = ev.clientY, me = xm = { token: 0, paths, levels: [], subT: 0 };
+  const own = ownItems(paths);
+  // at once: Orbis's own entries and a line saying the rest is coming (rarely seen: it takes a moment)
+  me.levels.push(mLevel([...own, { text: 'Loading…', off: true }], x, y, 0));
+  let r;
+  const key = JSON.stringify([paths, t.path, ev.shiftKey]), pre = mPre && mPre.key === key && Date.now() - mPre.at < 3000 ? mPre.p : null;
+  mPre = null;
+  try { r = await (pre || invoke('fs_menu_items', { paths, folder: t.path, extended: ev.shiftKey })); }
+  catch (e) { if (xm === me) { mClose(); toast(String(e)); } return; }
+  if (xm !== me) return;                          // closed (or another opened) meanwhile
+  me.token = r.token;
+  const drives = paths.some(p => /^[a-z]:\\?$/i.test(p));   // a drive's name is changed in its Properties, not here
+  let list = r.items.filter(i => !(paths.length === 0 && OWN_VIEW.test(i.text.replace(/&/g, '').split('\t')[0].trim())) && !(drives && i.verb === 'rename'));
+  while (list.length && list[0].sep) list.shift();
+  list = [...own, ...list];
+  while (list.length && list[list.length - 1].sep) list.pop();
+  me.levels.forEach(l => l.remove());
+  me.levels = [mLevel(list, x, y, 0)];
 }
+document.addEventListener('pointerover', e => {
+  if (!xm) return;
+  const b = e.target.closest('.xmenu .xmi'); if (!b) return;
+  const lv = b.closest('.xmenu');
+  lv.querySelectorAll('.xmi.hot').forEach(x => x.classList.remove('hot')); b.classList.add('hot');
+  clearTimeout(xm.subT);
+  xm.subT = setTimeout(() => { if (!xm) return; if (b.classList.contains('has') && !b.disabled) mOpenSub(b); else mTrim(lv._depth); }, 160);
+});
+document.addEventListener('click', e => {
+  if (!xm) return;
+  const b = e.target.closest('.xmenu .xmi'); if (!b || b.disabled) return;
+  const lv = b.closest('.xmenu'), it = lv._list[+b.dataset.mi];
+  if (it.sub) { clearTimeout(xm.subT); mOpenSub(b); return; }
+  mRun(it);
+}, true);
+addEventListener('pointerdown', e => { if (xm && !e.target.closest('.xmenu')) mClose(); }, true);
+addEventListener('blur', mClose);
+addEventListener('resize', mClose);
+// the keys while the menu is open: they go to it, not to the files behind it
+addEventListener('keydown', e => {
+  if (!xm) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const lv = xm.levels[xm.levels.length - 1], bs = [...lv.querySelectorAll('.xmi:not([disabled])')];
+  const cur = lv.querySelector('.xmi.hot'), i = bs.indexOf(cur);
+  const hot = b => { if (!b) return; lv.querySelectorAll('.xmi.hot').forEach(x => x.classList.remove('hot')); b.classList.add('hot'); b.scrollIntoView({ block: 'nearest' }); };
+  if (e.key === 'Escape') { if (xm.levels.length > 1) { mTrim(xm.levels.length - 2); } else mClose(); }
+  else if (e.key === 'ArrowDown') hot(bs[(i + 1) % bs.length]);
+  else if (e.key === 'ArrowUp') hot(bs[(i <= 0 ? bs.length : i) - 1]);
+  else if (e.key === 'ArrowRight' && cur && cur.classList.contains('has')) { mOpenSub(cur); const s = xm.levels[xm.levels.length - 1]; const f = s.querySelector('.xmi:not([disabled])'); if (f) f.classList.add('hot'); }
+  else if (e.key === 'ArrowLeft' && xm.levels.length > 1) mTrim(xm.levels.length - 2);
+  else if (e.key === 'Enter' && cur) cur.click();
+  else if (e.key.length === 1) {
+    const k = e.key.toLowerCase(), hits = bs.filter(b => b.dataset.key === k);
+    if (hits.length === 1) hits[0].click(); else if (hits.length) hot(hits[(hits.indexOf(cur) + 1) % hits.length]);
+  }
+}, true);
+// warm up: the programs that add entries to the menu load once, now, rather than on the first right-click
+setTimeout(() => { if (T() && T().path) invoke('fs_menu_items', { paths: [], folder: T().path, extended: false }).catch(() => {}); }, 1500);
 
 // ---------------------------------------------------------------- the mouse: choose, open, drag, rubber band
 let press = null, dragging = null, rubber = null;
@@ -332,8 +510,18 @@ $('scroll').addEventListener('dblclick', e => {
   const d = e.target.closest('.xdrive'); if (d) return;
   const i = rowAt(e.target); if (i >= 0 && !e.target.closest('.xren')) openItems([items[i]]);
 });
+$('scroll').addEventListener('pointerdown', e => {
+  if (e.button !== 2) return;
+  const drv = e.target.closest('.xdrive'); if (drv) { mPrefetch([drv.dataset.go], e.shiftKey); return; }
+  const i = rowAt(e.target), t = T();
+  if (i < 0) { mPrefetch([], e.shiftKey); return; }
+  const sel = t.sel.has(keyOf(items[i])) ? selected().map(pathOf) : [pathOf(items[i])];
+  mPrefetch(sel, e.shiftKey);
+});
+$('side').addEventListener('pointerdown', e => { const g = e.button === 2 && e.target.closest('[data-go]'); if (g && g.dataset.go) mPrefetch([g.dataset.go], e.shiftKey); });
 $('scroll').addEventListener('contextmenu', e => {
   e.preventDefault();
+  const drv = e.target.closest('.xdrive'); if (drv) { menu([drv.dataset.go], e); return; }   // a drive on This PC
   const i = rowAt(e.target);
   if (i >= 0) { if (!T().sel.has(keyOf(items[i]))) pick(i, 'one'); menu(selected().map(pathOf), e); }
   else { T().sel = new Set(); refreshMarks(); menu([], e); }
@@ -482,3 +670,9 @@ addEventListener('keydown', e => {
   $('pane').focus();
 })();
 setInterval(() => invoke('fs_places').then(p => { places = p; renderSide(); if (!T().path) renderBody(); renderStatus(); }).catch(() => {}), 15000);
+
+// the side list: a place or a drive gets its own menu (This PC has none)
+$('side').addEventListener('contextmenu', e => {
+  e.preventDefault();
+  const g = e.target.closest('[data-go]'); if (g && g.dataset.go) menu([g.dataset.go], e);
+});

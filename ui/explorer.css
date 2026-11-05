@@ -125,3 +125,19 @@ button{font:inherit;color:inherit}
 .xghost small{display:block;font:10px var(--f-mono);color:var(--acc);margin-top:2px}
 .xtoast{position:fixed;left:50%;bottom:38px;transform:translateX(-50%);z-index:20;padding:7px 13px;border-radius:6px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--acc);font:11.5px var(--f-mono);color:var(--ink)}
 .xrubber{position:absolute;z-index:3;border:1px solid var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent);pointer-events:none}
+/* the right-click menu: Windows' own entries in Orbis's colours */
+.xmenu{position:fixed;z-index:50;min-width:240px;max-width:420px;max-height:calc(100vh - 12px);overflow-y:auto;scrollbar-width:thin;padding:5px;display:grid;border-radius:10px;background:color-mix(in srgb,var(--bg) 88%,var(--bg2));box-shadow:inset 0 0 0 1px var(--line),0 14px 44px rgba(0,0,0,.5);backdrop-filter:blur(16px);animation:xmIn .09s ease-out}
+@keyframes xmIn{from{opacity:0;transform:translateY(-3px)}}
+.xmi{display:flex;align-items:center;gap:10px;min-width:0;height:27px;padding:0 10px 0 8px;border:0;border-radius:6px;background:transparent;color:var(--ink);font:12.5px var(--f-ui);text-align:left;cursor:pointer;outline:0}
+.xmi span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.xmi u{text-decoration:none}
+.xmenu:focus-within .xmi u,.xmi.hot u{text-decoration:underline;text-underline-offset:2px}
+.xmi.hot,.xmi.open{background:color-mix(in srgb,var(--acc) 14%,transparent);color:var(--lit)}
+.xmi.def span{font-weight:700;color:var(--lit)}
+.xmi[disabled]{color:var(--dim);cursor:default;background:transparent}
+.xmi small{flex:none;color:var(--dim);font:11px var(--f-ui)}
+.xmic{flex:none;width:18px;height:18px;display:grid;place-items:center;color:var(--acc);font-style:normal}
+.xmic img,.xmic svg{width:16px;height:16px;object-fit:contain}
+.xmarr{flex:none;color:var(--dim);font:400 15px/1 var(--f-ui);margin-right:-2px}
+.xmi.hot .xmarr,.xmi.open .xmarr{color:var(--acc)}
+.xmsep{height:1px;margin:4px 8px;background:var(--line)}

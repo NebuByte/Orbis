@@ -26,6 +26,13 @@ pub fn png(path: &str, side: i32) -> Option<Vec<u8>> {
 
 /// HBITMAP (32-bit, premultiplied BGRA) -> PNG
 unsafe fn encode(hb: HBITMAP) -> Option<Vec<u8>> {
+    encode_as(hb, true)
+}
+/// A menu item's picture (straight alpha, unlike the shell's premultiplied ones) -> PNG
+pub(crate) unsafe fn encode_menu(hb: HBITMAP) -> Option<Vec<u8>> {
+    encode_as(hb, false)
+}
+unsafe fn encode_as(hb: HBITMAP, premultiplied: bool) -> Option<Vec<u8>> {
     let mut bm = BITMAP::default();
     if GetObjectW(HGDIOBJ(hb.0), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut BITMAP as *mut _)) == 0 {
         return None;
@@ -51,7 +58,7 @@ unsafe fn encode(hb: HBITMAP) -> Option<Vec<u8>> {
         p.swap(0, 2); // BGRA -> RGBA
         if opaque {
             p[3] = 255;
-        } else if p[3] > 0 && p[3] < 255 {
+        } else if premultiplied && p[3] > 0 && p[3] < 255 {
             let a = p[3] as u32;
             for c in &mut p[..3] {
                 *c = ((*c as u32 * 255) / a).min(255) as u8; // premultiplied -> straight
