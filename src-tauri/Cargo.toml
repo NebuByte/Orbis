@@ -43,7 +43,11 @@ windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_System_Com
   # the bar copies the apps pinned to Windows' taskbar (read through UI Automation)
   "Win32_UI_Accessibility",
   # the bar's menus: an app's jump list (its shortcuts need the find-data type)
-  "Win32_Storage_FileSystem"] }
+  "Win32_Storage_FileSystem",
+  # the other screen: network speed, the busiest programs (End task), the playing track's picture
+  "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Storage_Streams",
+  # menu entries whose program paints its own icon
+  "Win32_UI_Controls"] }
 
 [profile.release]
 opt-level = 3

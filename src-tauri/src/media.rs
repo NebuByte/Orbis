@@ -35,6 +35,47 @@ fn read() -> windows::core::Result<NowPlaying> {
     })
 }
 
+/// The playing track's picture (album art, a video's thumbnail) as a data URL, "" when it has none.
+#[tauri::command]
+pub async fn now_playing_art() -> String {
+    tauri::async_runtime::spawn_blocking(|| art().unwrap_or_default()).await.unwrap_or_default()
+}
+fn art() -> windows::core::Result<String> {
+    use base64::Engine;
+    use windows::Storage::Streams::{DataReader, InputStreamOptions};
+    let session = Sessions::RequestAsync()?.join()?.GetCurrentSession()?;
+    let props = session.TryGetMediaPropertiesAsync()?.join()?;
+    let stream = props.Thumbnail()?.OpenReadAsync()?.join()?;
+    let size = stream.Size()?.min(4 << 20) as u32;
+    if size == 0 {
+        return Ok(String::new());
+    }
+    let reader = DataReader::CreateDataReader(&stream)?;
+    reader.SetInputStreamOptions(InputStreamOptions::None)?;
+    reader.LoadAsync(size)?.join()?;
+    let mut bytes = vec![0u8; size as usize];
+    reader.ReadBytes(&mut bytes)?;
+    let kind = stream.ContentType().map(|s| s.to_string()).unwrap_or_default();
+    let kind = if kind.starts_with("image/") { kind } else { "image/png".into() };
+    Ok(format!("data:{kind};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+/// Play/pause, next or previous for what is playing (the media keys, from a click).
+#[tauri::command]
+pub async fn media_key(key: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || -> windows::core::Result<bool> {
+        let s = Sessions::RequestAsync()?.join()?.GetCurrentSession()?;
+        match key.as_str() {
+            "next" => s.TrySkipNextAsync()?.join(),
+            "prev" => s.TrySkipPreviousAsync()?.join(),
+            _ => s.TryTogglePlayPauseAsync()?.join(),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.message().to_string())
+    .and_then(|ok| if ok { Ok(()) } else { Err("The player didn't take it".into()) })
+}
+
 /// "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify" -> "Spotify", "brave.exe" -> "Brave"
 fn app_name(id: &str) -> String {
     let s = id.rsplit('!').next().unwrap_or(id);

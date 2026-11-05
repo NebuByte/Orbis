@@ -23,21 +23,34 @@
     <h2 id="hH">SYSTEM HEALTH</h2>
     <div class="sv-big" id="gbig"></div>
     <div class="sv-spark"><svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><polygon/><polyline/></svg><span id="sparkLbl">PROCESSOR · LAST 2 MINUTES</span></div>
-    <div class="hdrv"><div class="sv-lbl" id="glbl">DRIVES</div><div class="sv-small" id="gsmall"></div></div>
+    <div class="hnet" id="hnet" aria-label="Network speed"></div>
+    <div class="hdrv"><div class="sv-lbl" id="glbl">DRIVES</div><div class="sv-small" id="gsmall"></div><div class="hejt" id="hejt"></div></div>
+    <div class="hproc"><div class="sv-lbl">WORKING HARDEST</div><ol class="plist" id="plist"></ol></div>
     <div class="sv-meta" id="facts"></div>
   </section>
 
   <section class="card focus" aria-labelledby="fH">
-    <div class="fhead"><h2 id="fH">APPS</h2><div class="fmeta" id="fmeta"></div></div>
+    <div class="fhead"><h2 id="fH">OPEN NOW</h2><div class="fmeta" id="fmeta"></div></div>
     <div class="fbody" id="fbody"></div>
   </section>
 
   <section class="card today" aria-labelledby="tH">
     <h2 id="tH">TODAY</h2>
+    <div class="ttimers" id="ttimers"></div>
+    <div class="tdisk" id="tdisk"></div>
     <p class="tsum" id="tsum">—</p>
-    <div class="tth" id="thours" title="Changes per hour"></div>
-    <div class="tthl"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
-    <ol class="tfold" id="tfold"></ol>
+    <ol class="tfiles" id="tfiles"></ol>
+  </section>
+
+  <section class="card apps" aria-labelledby="aH">
+    <div class="ahead"><h2 id="aH">ALL APPS</h2><span class="acount" id="acount"></span></div>
+    <input class="afind" id="afind" type="search" placeholder="Find an app" spellcheck="false" autocomplete="off" aria-label="Find an app">
+    <div class="alist" id="alist"></div>
+  </section>
+
+  <section class="card music" aria-labelledby="mH">
+    <h2 id="mH">NOW PLAYING</h2>
+    <div class="mbody" id="mbody"></div>
   </section>
 
   <section class="card cnews" id="newsCard" aria-labelledby="nH">

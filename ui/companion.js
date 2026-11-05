@@ -1,6 +1,7 @@
 // Orbis on a second screen (the "companion"): while the main screen shows the globe, this one shows
-// the PC's health, today's activity, your apps (or, while the main screen points at a result, a large
-// preview of it), and the news. During the screen saver (the main screen has the clock and the health)
+// the PC's health (with the network, the busiest programs and Eject), the windows open now (or, while the
+// main screen points at a result, a large preview of it), today (timers, drives at work, the files you
+// changed), every app in one long list, what is playing, and the news. During the screen saver (the main screen has the clock and the health)
 // it shows your day and a music visualizer, so no screen is left showing the desktop. It reads the same
 // data as the main view; nothing here changes anything.
 const { invoke, convertFileSrc } = window.__TAURI__.core;
@@ -25,7 +26,6 @@ function applyTheme(key) {
   for (const v of ['bg', 'bg2', 'grid', 'acc', 'lit', 'ink', 'dim', 'panel', 'line', 'heat']) st.setProperty('--' + v, t[v]);
   document.documentElement.classList.toggle('light', !!t.light);
   sky = t; themeKey = THEMES[key] ? key : 'ice'; paintSky();
-  if (appList.length) ensureIcons(appList).then(() => { if (!focus) renderApps(); });
 }
 // one sky over every screen, each drawing its own part (sky_span); a window that does not fill its screen
 // gets stars of its own, seeded by where it is
@@ -92,110 +92,223 @@ async function tickStats() {
 }
 
 // ---------------------------------------------------------------- today
+// timers and alarms (with Stop / Snooze), the drives busy copying now, and the files you changed today as a
+// list to open (the newest first; programs' own housekeeping files left out)
 let todayBusy = false, todayInfo = null;
 async function refreshToday() {
   if (todayBusy) return; todayBusy = true;
   try {
     const sod = new Date(); sod.setHours(0, 0, 0, 0);
     const r = await invoke('activity', { from: Math.floor(sod / 1000), to: Math.floor(Date.now() / 1000) + 60, tz: -sod.getTimezoneOffset() });
-    const maxH = Math.max(1, ...r.hours), now = new Date().getHours();
-    $('thours').innerHTML = r.hours.map((v, i) => `<i style="height:${v ? 8 + 92 * v / maxH : 2}%;opacity:${i > now ? .25 : 1}" title="${String(i).padStart(2, '0')}:00 · ${num(v)}"></i>`).join('');
-    // the busiest folders, named by the place their newest file sits in
     const byFolder = new Map();
     for (const h of r.files) { const f = h.chain[h.chain.length - 2]; if (f) byFolder.set(f.name, (byFolder.get(f.name) || 0) + 1); }
-    $('tsum').innerHTML = r.total ? `<b>${num(r.total)}</b> file${r.total === 1 ? '' : 's'} changed in <b>${num(r.folders.length)}</b> place${r.folders.length === 1 ? '' : 's'} so far today.` : 'A quiet day so far: no files changed.';
+    $('tsum').innerHTML = r.total ? `<b>${num(r.total)}</b> file${r.total === 1 ? '' : 's'} changed in <b>${num(r.folders.length)}</b> place${r.folders.length === 1 ? '' : 's'} today` : 'A quiet day so far: no files changed.';
+    const mine = r.files.filter(h => h.kind === K.FILE && !h.tooling && !h.noisy).sort((a, b) => b.mtime - a.mtime).slice(0, 14);
+    $('tfiles').innerHTML = mine.map(h => {
+      // the folder from the drive on (the index's top level is the PC's name)
+      const name = h.chain[h.chain.length - 1].name, up = h.chain.slice(0, -1), d = up.findIndex(c => /^[a-z]:$/i.test(c.name)), where = up.slice(Math.max(0, d)).map(c => c.name).join('\\');
+      const t = new Date(h.mtime * 1000);
+      return `<li><button type="button" data-fid="${h.id}" title="${esc(where + '\\' + name)}"><span class="k t">${esc(extOf(name, K.FILE))}</span><span class="tn"><b dir="auto">${esc(name)}</b><small dir="auto">${esc(where)}</small></span><em>${hm(t)} ${ampm(t)}</em></button></li>`;
+    }).join('');
     const top = [...byFolder].sort((a, b) => b[1] - a[1]);
-    $('tfold').innerHTML = top.slice(0, 8).map(([n, c]) => `<li><span dir="auto">${esc(n)}</span><em>${num(c)}</em></li>`).join('');
     todayInfo = { total: r.total, places: r.folders.length, top: top.slice(0, 3) };
     renderDay();
   } catch { /* the index is still loading */ }
   todayBusy = false;
 }
-// ---------------------------------------------------------------- apps
-// Pinned apps first, then the most used, with their icons in the theme's colours (as on the main
-// screen). + ADD APP pins any installed app; right-click a pinned one to take it off.
-let appList = [], adding = null;
-const iconRaw = new Map(), iconThemed = new Map();
-const rgbArr = hex => { const v = parseInt(hex.slice(1), 16); return [v >> 16, v >> 8 & 255, v & 255]; };
-const mixArr = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
-function themeIcon(id) {
-  const key = themeKey + '|' + id, src = iconRaw.get(id), theme = sky;
-  if (iconThemed.has(key) || !src) return Promise.resolve();
-  return new Promise(res => {
-    const img = new Image();
-    img.onload = () => {
-      const c = document.createElement('canvas'); c.width = c.height = 96;
-      const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0, 96, 96);
-      const d = x.getImageData(0, 0, 96, 96), p = d.data, acc = rgbArr(theme.acc);
-      const dark = theme.light ? rgbArr(theme.lit) : mixArr(rgbArr(theme.bg), acc, .45), bright = theme.light ? mixArr(rgbArr(theme.bg), acc, .35) : rgbArr(theme.lit);
-      for (let i = 0; i < p.length; i += 4) {
-        if (!p[i + 3]) continue;
-        const L = (p[i] * .299 + p[i + 1] * .587 + p[i + 2] * .114) / 255, [a, b, k] = L < .5 ? [dark, acc, L * 2] : [acc, bright, (L - .5) * 2];
-        p[i] = a[0] + (b[0] - a[0]) * k; p[i + 1] = a[1] + (b[1] - a[1]) * k; p[i + 2] = a[2] + (b[2] - a[2]) * k;
-      }
-      x.putImageData(d, 0, 0); iconThemed.set(key, c.toDataURL()); res();
-    };
-    img.onerror = () => res(); img.src = src;
-  });
+$('tfiles').addEventListener('click', e => { const b = e.target.closest('[data-fid]'); if (b) invoke('open_item', { id: +b.dataset.fid }).catch(() => {}); });
+// timers and alarms: the same ones as the main screen (Ctrl+T there), counting down here
+let timers = [];
+const tmLeft = t => Math.max(0, t.due - Date.now());
+const tmClock = ms => { const s = Math.ceil(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}`; };
+function renderTimers() {
+  const el = $('ttimers');
+  if (!timers.length) { el.innerHTML = ''; el.hidden = true; return; }
+  el.hidden = false;
+  el.innerHTML = timers.map(t => {
+    const ring = t.ringing, left = tmLeft(t), span = Math.max(1, t.due - t.set_at), p = ring ? 1 : 1 - left / span;
+    const when = t.kind === 'alarm' ? new Date(t.due) : null;
+    return `<div class="tmr${ring ? ' ring' : ''}"><div class="tmt"><b>${ring ? 'RINGING' : t.kind === 'alarm' ? `${hm(when)} ${ampm(when)}` : tmClock(left)}</b><span dir="auto">${esc(t.label || (t.kind === 'alarm' ? 'Alarm' : 'Timer'))}</span></div>
+      <i class="tmp"><i style="width:${(p * 100).toFixed(1)}%"></i></i><div class="tmb">${ring ? `<button type="button" data-snz="${t.id}">SNOOZE</button>` : ''}<button type="button" data-stop="${t.id}">${ring ? 'STOP' : 'CANCEL'}</button></div></div>`;
+  }).join('');
 }
-async function ensureIcons(list) {
-  const want = [...new Set(list.map(a => a.id))].filter(id => !iconRaw.has(id));
-  if (want.length) { try { const got = await invoke('app_icons', { ids: want }); want.forEach(id => iconRaw.set(id, got[id] || '')); } catch { return; } }
-  await Promise.all(list.map(a => themeIcon(a.id)));
-}
-const initials = name => (name.replace(/[^\p{L}\p{N} ]/gu, ' ').trim().split(/\s+/).slice(0, 2).map(w => [...w][0]).join('') || '?').toUpperCase();
-const appIcon = a => { const u = iconThemed.get(themeKey + '|' + a.id); return u ? `<img src="${u}" alt="">` : `<span class="badge">${esc(initials(a.name))}</span>`; };
-async function loadApps() {
-  try { appList = await invoke('apps_top', { n: 16 }); } catch { return; }
-  if (!focus && !adding) renderApps();
-  await ensureIcons(appList);
-  if (!focus && !adding) renderApps();
-}
-function renderApps() {
-  $('fH').textContent = 'APPS';
-  $('fmeta').textContent = 'Click to open · right-click a pinned app to take it off';
-  const tile = a => `<button type="button" class="atile" data-app="${appList.indexOf(a)}" title="${esc(a.name)}${a.pinned ? ' · pinned' : ''}">${appIcon(a)}<span dir="auto">${esc(a.name)}</span>${a.pinned ? '<i class="apin"></i>' : ''}</button>`;
-  const pins = appList.filter(a => a.pinned), most = appList.filter(a => !a.pinned);
-  $('fbody').innerHTML = `<div class="agrid">${pins.length ? '<h3>PINNED</h3>' + pins.map(tile).join('') : ''}${most.length ? `<h3>${pins.length ? 'MOST USED' : 'YOUR APPS'}</h3>` + most.map(tile).join('') : ''}
-    <button type="button" class="atile add" data-add><b>+</b><span>ADD APP</span></button></div>`;
-}
-async function renderAdd(q) {
-  adding = { q };
-  $('fH').textContent = 'ADD AN APP'; $('fmeta').textContent = 'Type its name, then click it';
-  if (!$('addq')) $('fbody').innerHTML = `<div class="aadd"><div class="aq"><input id="addq" placeholder="App name" spellcheck="false" autocomplete="off"><button type="button" data-addx>CANCEL</button></div><div class="agrid" id="addres"></div></div>`;
-  const inp = $('addq'); if (document.activeElement !== inp) { inp.value = q; inp.focus(); }
-  let found = []; if (q.trim()) { try { found = await invoke('apps_search', { q }); } catch { /* none */ } }
-  if (!adding || adding.q !== q) return;
-  adding.found = found; await ensureIcons(found);
-  if (!adding || adding.q !== q) return;
-  $('addres').innerHTML = found.length ? found.map((a, i) => `<button type="button" class="atile" data-pick="${i}">${appIcon(a)}<span dir="auto">${esc(a.name)}</span>${a.pinned ? '<i class="apin"></i>' : ''}</button>`).join('')
-    : `<p class="cempty">${q.trim() ? 'No app by that name.' : ''}</p>`;
-}
-const appsChanged = () => { window.__TAURI__.event.emit('apps-changed').catch(() => {}); };
-$('fbody').addEventListener('click', async e => {
-  if (focus) return;
-  const t = e.target.closest('[data-app],[data-add],[data-pick],[data-addx]'); if (!t) return;
-  if (t.dataset.add !== undefined) { renderAdd(''); return; }
-  if (t.dataset.addx !== undefined) { adding = null; renderApps(); return; }
-  if (t.dataset.pick !== undefined) {
-    const a = adding.found[+t.dataset.pick];
-    try { await invoke('pin_app', { id: a.id, on: true }); } catch { /* keep going */ }
-    adding = null; appsChanged(); await loadApps(); return;
+$('ttimers').addEventListener('click', e => {
+  const s = e.target.closest('[data-stop]'), z = e.target.closest('[data-snz]');
+  if (s) invoke('timer_cancel', { id: +s.dataset.stop }).catch(() => {});
+  if (z) invoke('timer_snooze', { id: +z.dataset.snz, minutes: 5 }).catch(() => {});
+});
+listen('timers', e => { timers = e.payload || []; renderTimers(); });
+invoke('timers_list').then(t => { timers = t || []; renderTimers(); }).catch(() => {});
+setInterval(() => { if (timers.length && !saverOn) renderTimers(); }, 1000);
+// the drives busy now (copying, saving, freeing): what the main screen's "running now" bar shows, per drive
+const ioAvg = new Map();
+listen('fs-io', e => {
+  for (const d of e.payload || []) { const a = ioAvg.get(d.drive) || []; a.push(d); if (a.length > 3) a.shift(); ioAvg.set(d.drive, a); }
+  const busy = 1024 * 1024, rows = [];
+  for (const [drive, a] of ioAvg) {
+    const m = k => a.reduce((s, x) => s + (x[k] || 0), 0) / a.length, w = m('rate'), r = m('read'), f = m('freed');
+    if (w > busy || r > busy || f > busy) rows.push(`<div class="tio"><b>${esc(drive)}</b>${w > busy ? `<span class="w">writing ${fmt(w)}/s</span>` : ''}${r > busy ? `<span>reading ${fmt(r)}/s</span>` : ''}${f > busy ? `<span>freeing ${fmt(f)}/s</span>` : ''}</div>`);
   }
-  const a = appList[+t.dataset.app];
+  $('tdisk').innerHTML = rows.length ? `<div class="sv-lbl">DRIVES AT WORK</div>${rows.join('')}` : '';
+});
+
+// ---------------------------------------------------------------- open now
+// every window open on the PC, as a tile: its app's icon, its title, a count when it has news (WhatsApp's
+// unread messages), a glow on the one in front. Click: to the front (on its own screen); middle-click: close.
+let wins = [];
+const winIcon = new Map();                       // program path or shell:AppsFolder\<id> -> PNG ('' = none)
+const winKey = w => w.aumid ? 'shell:AppsFolder\\' + w.aumid : w.exe;
+const unread = w => { const m = /^\((\d{1,4})\+?\)|\((\d{1,4})\+?\)\s*$/.exec(w.title); return m ? +(m[1] || m[2]) : 0; };
+function renderOpen() {
+  if (focus) return;
+  $('fH').textContent = 'OPEN NOW';
+  $('fmeta').textContent = wins.length ? `${wins.length} window${wins.length === 1 ? '' : 's'} · click to bring one up · middle-click to close` : '';
+  const icon = w => { const u = (w.app_id && iconRaw.get(w.app_id)) || winIcon.get(winKey(w)); return u ? `<img src="${u}" alt="">` : `<span class="badge">${esc(initials(w.name || '?'))}</span>`; };
+  $('fbody').innerHTML = wins.length ? `<div class="wgrid">${wins.map((w, i) => {
+    const n = unread(w);
+    return `<button type="button" class="wtile${w.active ? ' front' : ''}${w.flashing ? ' flash' : ''}${w.minimized ? ' min' : ''}" data-w="${i}" title="${esc(w.title)}">${icon(w)}<span class="wt"><b dir="auto">${esc(w.folder ? w.folder.split('\\').filter(Boolean).pop() || w.folder : w.title)}</b><small dir="auto">${esc(w.folder ? 'Folder · ' + w.folder : w.name)}${w.minimized ? ' · minimised' : ''}</small></span>${n ? `<i class="wn">${n > 99 ? '99+' : n}</i>` : w.flashing ? '<i class="wn dot"></i>' : ''}</button>`;
+  }).join('')}</div>` : '<div class="cempty">No windows open.</div>';
+  // icons: the Start menu's, else the program's own
+  const ids = [...new Set(wins.filter(w => w.app_id && !iconRaw.has(w.app_id)).map(w => w.app_id))];
+  if (ids.length) { ids.forEach(id => iconRaw.set(id, '')); invoke('app_icons', { ids }).then(got => { ids.forEach(id => iconRaw.set(id, got[id] || '')); renderOpen(); }).catch(() => {}); }
+  const keys = [...new Set(wins.filter(w => !(w.app_id && iconRaw.get(w.app_id))).map(winKey))].filter(k => k && !winIcon.has(k));
+  if (keys.length) { keys.forEach(k => winIcon.set(k, '')); invoke('taskbar_icons', { keys }).then(m => { for (const k in m) winIcon.set(k, m[k]); renderOpen(); }).catch(() => {}); }
+}
+listen('taskbar', e => { wins = e.payload || []; renderOpen(); });
+invoke('taskbar_list').then(l => { wins = l || []; renderOpen(); }).catch(() => {});
+$('fbody').addEventListener('click', e => { if (focus) return; const t = e.target.closest('[data-w]'); if (t) invoke('taskbar_activate', { hwnd: wins[+t.dataset.w].hwnd, toggle: false }).catch(() => {}); });
+$('fbody').addEventListener('mousedown', e => { if (e.button === 1 && e.target.closest('[data-w]')) e.preventDefault(); });
+$('fbody').addEventListener('auxclick', e => { if (focus || e.button !== 1) return; const t = e.target.closest('[data-w]'); if (t) invoke('taskbar_close', { hwnd: wins[+t.dataset.w].hwnd }).catch(() => {}); });
+
+// ---------------------------------------------------------------- all apps
+// every app on the PC, A to Z, in one long list to scroll through (or narrow down by typing); the ones
+// pinned in Orbis first. Click: open it; right-click: pin it or take the pin off.
+let appList = [], allApps = [];
+const iconRaw = new Map();
+const initials = name => (name.replace(/[^\p{L}\p{N} ]/gu, ' ').trim().split(/\s+/).slice(0, 2).map(w => [...w][0]).join('') || '?').toUpperCase();
+const appIcon = a => { const u = iconRaw.get(a.id); return u ? `<img src="${u}" alt="" loading="lazy">` : `<span class="badge">${esc(initials(a.name))}</span>`; };
+async function loadApps() {
+  try { allApps = await invoke('apps_all'); } catch { return; }
+  appList = allApps;   // (kept in place: the list keeps where it was scrolled to)
+  renderAll(true);
+  // icons, a batch at a time (the list can be hundreds long)
+  const want = allApps.map(a => a.id).filter(id => !iconRaw.has(id));
+  for (let i = 0; i < want.length; i += 80) {
+    const ids = want.slice(i, i + 80);
+    try { const got = await invoke('app_icons', { ids }); ids.forEach(id => iconRaw.set(id, got[id] || '')); } catch { return; }
+    renderAll(true);
+  }
+}
+function renderAll(keepScroll) {
+  const q = $('afind').value.trim().toLowerCase(), el = $('alist'), top = el.scrollTop;
+  const list = q ? allApps.filter(a => a.name.toLowerCase().includes(q)) : allApps;
+  $('acount').textContent = q ? `${list.length} of ${allApps.length}` : `${allApps.length}`;
+  const row = a => `<button type="button" class="arow" data-app="${allApps.indexOf(a)}" title="${esc(a.name)}">${appIcon(a)}<span dir="auto">${esc(a.name)}</span>${a.pinned ? '<i class="apin" title="Pinned"></i>' : ''}</button>`;
+  const pins = q ? [] : allApps.filter(a => a.pinned);
+  let html = pins.length ? `<h3>PINNED</h3>${pins.map(row).join('')}` : '', letter = '';
+  for (const a of list) {
+    const c = (a.name[0] || '#').toUpperCase(), L = /[A-Z]/.test(c) ? c : '#';
+    if (L !== letter) { letter = L; html += `<h3 data-l="${L}">${L}</h3>`; }
+    html += row(a);
+  }
+  el.innerHTML = html || '<p class="cempty">No app by that name.</p>';
+  if (keepScroll) el.scrollTop = top;
+}
+$('afind').addEventListener('input', () => { renderAll(); $('alist').scrollTop = 0; });
+$('afind').addEventListener('keydown', e => {
+  if (e.key === 'Escape') { $('afind').value = ''; renderAll(); }
+  if (e.key === 'Enter') { const b = $('alist').querySelector('[data-app]'); if (b) b.click(); }
+});
+$('alist').addEventListener('click', async e => {
+  const t = e.target.closest('[data-app]'); if (!t) return;
+  const a = allApps[+t.dataset.app];
+  t.classList.add('go'); setTimeout(() => t.classList.remove('go'), 600);
   try { await invoke('launch_app', { id: a.id, name: a.name }); } catch { /* not found */ }
-  setTimeout(loadApps, 1500);
 });
-$('fbody').addEventListener('contextmenu', async e => {
+const appsChanged = () => { window.__TAURI__.event.emit('apps-changed').catch(() => {}); };
+$('alist').addEventListener('contextmenu', async e => {
   e.preventDefault();
-  const t = e.target.closest('[data-app]'); if (!t || focus) return;
-  const a = appList[+t.dataset.app]; if (!a.pinned) return;
-  try { await invoke('pin_app', { id: a.id, on: false }); } catch { /* fine */ }
-  appsChanged(); loadApps();
+  const t = e.target.closest('[data-app]'); if (!t) return;
+  const a = allApps[+t.dataset.app];
+  try { await invoke('pin_app', { id: a.id, on: !a.pinned }); } catch { return; }
+  a.pinned = !a.pinned; renderAll(true); appsChanged();
 });
-$('fbody').addEventListener('input', e => { if (e.target.id === 'addq') renderAdd(e.target.value); });
-$('fbody').addEventListener('keydown', e => { if (e.target.id === 'addq' && e.key === 'Escape') { adding = null; renderApps(); } });
 addEventListener('contextmenu', e => e.preventDefault());
+
+// ---------------------------------------------------------------- now playing
+// what Windows says is playing (Spotify, a YouTube tab, Media Player...): its picture, title and artist, and
+// previous / play-pause / next. Nothing playing: a quiet card.
+let np = null, npArtFor = '', npArt = '';
+const MSVG = {
+  prev: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14M19 5.5v13L9.5 12z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>',
+  next: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 5v14M5 5.5v13l9.5-6.5z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>',
+  play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 5.5h3v13h-3zM13.5 5.5h3v13h-3z" fill="currentColor"/></svg>',
+  note: '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M18 34V10l20-4v24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/><circle cx="13" cy="34" r="5" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="33" cy="30" r="5" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>',
+};
+async function tickMusic() {
+  if (saverOn) return;
+  let r = null; try { r = await invoke('now_playing'); } catch { /* none */ }
+  const on = r && r.title, sig = on ? r.title + '|' + r.artist + '|' + r.app : '';
+  if (sig !== npArtFor) { npArtFor = sig; npArt = ''; if (on) invoke('now_playing_art').then(a => { if (npArtFor === sig) { npArt = a || ''; renderMusic(); } }).catch(() => {}); }
+  np = on ? r : null; renderMusic();
+}
+function renderMusic() {
+  const el = $('mbody');
+  if (!np) { el.innerHTML = `<div class="mnone">${MSVG.note}<span>Nothing playing</span><small>Spotify, a YouTube tab or any player shows here</small></div>`; return; }
+  el.innerHTML = `<div class="mart">${npArt ? `<img src="${npArt}" alt="">` : MSVG.note}</div>
+    <div class="mtxt"><b dir="auto">${esc(np.title)}</b><span dir="auto">${esc(np.artist || '')}</span><small>${esc(np.app || '')}${np.playing ? '' : ' · paused'}</small></div>
+    <div class="mkeys"><button type="button" data-mk="prev" aria-label="Previous">${MSVG.prev}</button><button type="button" class="mpp" data-mk="toggle" aria-label="${np.playing ? 'Pause' : 'Play'}">${np.playing ? MSVG.pause : MSVG.play}</button><button type="button" data-mk="next" aria-label="Next">${MSVG.next}</button></div>`;
+}
+$('mbody').addEventListener('click', e => {
+  const b = e.target.closest('[data-mk]'); if (!b) return;
+  invoke('media_key', { key: b.dataset.mk }).then(() => setTimeout(tickMusic, 350)).catch(() => {});
+  if (np && b.dataset.mk === 'toggle') { np.playing = !np.playing; renderMusic(); }
+});
+setInterval(tickMusic, 2500);
+
+// ---------------------------------------------------------------- network, the busiest programs, eject
+let netHist = [];
+async function tickNet() {
+  if (saverOn) return;
+  let n; try { n = await invoke('net_speed'); } catch { return; }
+  netHist.push(n.down); if (netHist.length > 40) netHist.shift();
+  const max = Math.max(1, ...netHist), bars = netHist.map(v => `<i style="height:${Math.max(4, v / max * 100).toFixed(0)}%"></i>`).join('');
+  $('hnet').innerHTML = `<div class="sv-lbl">NETWORK</div><div class="hn"><span><em>↓</em><b>${fmt(Math.round(n.down))}/s</b></span><span><em>↑</em><b>${fmt(Math.round(n.up))}/s</b></span></div><div class="hnb">${bars}</div>`;
+}
+setInterval(tickNet, 2000);
+let procs = [], endAsk = '', endT = 0;
+const progName = exe => { const s = exe.replace(/\.exe$/i, ''); return s.charAt(0).toUpperCase() + s.slice(1); };
+async function tickProcs() {
+  if (saverOn) return;
+  try { procs = await invoke('top_procs'); } catch { return; }
+  renderProcs();
+}
+function renderProcs() {
+  const list = procs.slice().sort((a, b) => b.cpu - a.cpu || b.mem - a.mem).slice(0, 6);
+  $('plist').innerHTML = list.map(p => `<li><span dir="auto" title="${esc(p.exe)}${p.n > 1 ? ` · ${p.n} processes` : ''}">${esc(progName(p.exe))}</span><em>${p.cpu >= 0.5 ? Math.round(p.cpu) + '%' : '—'}</em><em>${fmt(p.mem)}</em><button type="button" data-end="${esc(p.exe)}" class="${endAsk === p.exe ? 'ask' : ''}">${endAsk === p.exe ? 'SURE?' : 'END'}</button></li>`).join('');
+}
+$('plist').addEventListener('click', async e => {
+  const b = e.target.closest('[data-end]'); if (!b) return;
+  const exe = b.dataset.end;
+  if (endAsk !== exe) { endAsk = exe; clearTimeout(endT); endT = setTimeout(() => { endAsk = ''; renderProcs(); }, 3000); renderProcs(); return; }   // a second click ends it
+  endAsk = ''; clearTimeout(endT);
+  try { await invoke('end_task', { exe }); b.textContent = 'ENDED'; } catch (err) { b.textContent = 'NO'; b.title = String(err); }
+  setTimeout(tickProcs, 800);
+});
+setInterval(tickProcs, 3000);
+async function tickEject() {
+  let list = []; try { list = await invoke('drive_ejectable'); } catch { /* none */ }
+  $('hejt').innerHTML = list.map(d => `<button type="button" data-ej="${esc(d)}" title="Eject ${esc(d)} so it can be unplugged">⏏ EJECT ${esc(d)}</button>`).join('');
+}
+$('hejt').addEventListener('click', async e => {
+  const b = e.target.closest('[data-ej]'); if (!b) return;
+  b.textContent = 'EJECTING…';
+  try { await invoke('drive_eject', { drive: b.dataset.ej, force: false }); b.textContent = 'SAFE TO UNPLUG'; setTimeout(tickEject, 4000); }
+  catch (err) { b.textContent = 'IN USE'; b.title = String(err); setTimeout(tickEject, 5000); }
+});
+setInterval(tickEject, 10000);
+listen('drives-changed', () => setTimeout(tickEject, 1500));
 
 // ---------------------------------------------------------------- what the main screen points at
 const QL_IMG = 'jpg jpeg png gif webp bmp svg ico avif'.split(' '), QL_VID = 'mp4 webm mov m4v ogv'.split(' '), QL_AUD = 'mp3 wav ogg m4a flac aac opus'.split(' ');
@@ -203,7 +316,7 @@ const QL_OFFICE = 'docx xlsx xlsm pptx'.split(' ');
 const NOT_TEXT = /^(exe|dll|msi|zip|rar|7z|iso|bin|dat|db|sys|lnk|doc|xls|ppt|psd|ai|mkv|avi|heic|tif|tiff|raw)$/;
 async function showFocus(f) {
   focus = f; const my = ++focusSeq;
-  if (!f) { if (adding) renderAdd(adding.q); else renderApps(); return; }
+  if (!f) { renderOpen(); return; }
   const isDir = f.kind === K.DIR || f.kind === K.TOOL || f.kind === K.LINK, ext = isDir ? '' : (f.name.split('.').pop() || '').toLowerCase();
   $('fH').textContent = isDir ? 'FOLDER' : (ext || 'file').toUpperCase();
   $('fmeta').innerHTML = `<b dir="auto">${esc(f.name)}</b><span dir="auto">${esc(f.path)} · ${isDir ? '' : fmt(f.size) + ' · '}${day(f.mtime)}</span>`;
@@ -403,7 +516,7 @@ listen('fs-activity', () => { clearTimeout(actDeb); actDeb = setTimeout(refreshT
 listen('index-built', () => refreshToday());
 // the second screen should not take the keyboard: anything typed here goes to the main view's search
 addEventListener('keydown', e => { if (!saverOn && e.key.length === 1 && !e.ctrlKey && !e.altKey && !(e.target && e.target.tagName === 'INPUT')) invoke('companion_type', { key: e.key }).catch(() => {}); });
-listen('icons-ready', () => { iconRaw.clear(); iconThemed.clear(); loadApps(); });
+listen('icons-ready', () => { iconRaw.clear(); loadApps(); renderOpen(); });
 listen('apps-changed', () => loadApps());
 
 // ---------------------------------------------------------------- this screen's bar
@@ -499,8 +612,8 @@ addEventListener('keydown', e => {
 addEventListener('blur', () => { $('tbmenu').hidden = true; });
 addEventListener('mousedown', e => { if (!e.target.closest('#tbmenu')) $('tbmenu').hidden = true; }, true);
 
-paintSky(); loadStatus(); loadApps(); tickClock(); tickStats(); refreshToday();
+paintSky(); loadStatus(); loadApps(); tickClock(); tickStats(); refreshToday(); tickMusic(); tickNet(); tickProcs(); tickEject();
 setInterval(tickClock, 1000);
 setInterval(tickStats, 2000);
 setInterval(refreshToday, 60 * 1000);
-setInterval(() => { loadStatus(); if (!adding) loadApps(); }, 5 * 60 * 1000);
+setInterval(() => { loadStatus(); loadApps(); }, 5 * 60 * 1000);

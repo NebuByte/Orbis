@@ -222,6 +222,16 @@ impl Apps {
         out
     }
 
+    /// Every app in the Start menu, A to Z (the other screen's long list), pins marked.
+    pub fn all(&self) -> Vec<App> {
+        let list = self.list.read().unwrap();
+        let pins = self.pins.read().unwrap();
+        let uses = self.uses.read().unwrap();
+        let mut v: Vec<App> = list.iter().filter(|a| !a.name.eq_ignore_ascii_case("orbis")).map(|a| App { pinned: pins.contains(&a.id), uses: *uses.get(&a.id).unwrap_or(&0), ..a.clone() }).collect();
+        v.sort_by_key(|a| a.name.to_lowercase());
+        v
+    }
+
     /// The bar's apps: the ones pinned to Windows' own taskbar (`win`, in its order), then the ones pinned in Orbis
     /// that Windows' taskbar doesn't have; and how many came from Windows. A pin the Start menu doesn't know (a
     /// program pinned straight from its folder) keeps Windows' name for it and its path as its id.
