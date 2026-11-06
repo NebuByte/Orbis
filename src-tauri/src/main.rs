@@ -14,6 +14,7 @@ mod env;
 mod faces;
 mod fulltext;
 mod index;
+mod keyboard;
 mod media;
 mod news;
 mod preview;
@@ -126,6 +127,9 @@ struct Settings {
     /// start with Windows (the Run key is the switch; this remembers it, so it can be put back)
     #[serde(default)]
     autostart: Option<bool>,
+    /// the on-screen keyboard: "auto" (it comes up on a touch screen, and stays away on a PC without one), "always" or "never"
+    #[serde(default = "auto_mode")]
+    keyboard: String,
     /// when Windows starts Orbis, stay in the tray instead of opening full screen
     #[serde(default)]
     tray_start: bool,
@@ -383,6 +387,12 @@ fn live_roots(_s: &Settings) -> Vec<PathBuf> {
         }
     }
     v
+}
+pub(crate) fn keyboard_mode(app: &AppHandle) -> String {
+    app.state::<RwLock<Settings>>().read().unwrap().keyboard.clone()
+}
+fn auto_mode() -> String {
+    "auto".into()
 }
 fn settings_of(app: &AppHandle) -> Settings {
     app.state::<RwLock<Settings>>().read().unwrap().clone()
@@ -1423,6 +1433,9 @@ fn update_settings(patch: serde_json::Value, app: AppHandle) -> Result<Settings,
     } else if skip_list(&after) != skip_list(&before) {
         reshape_index(app.clone(), &before, &after); // places only: change the index itself
     }
+    if after.keyboard != before.keyboard {
+        keyboard::apply(&after.keyboard);
+    }
     if after.voice != before.voice {
         voice::apply_hotkey(&app, after.voice != "off");
         if after.voice == "off" {
@@ -1884,7 +1897,9 @@ fn main() {
         )
         // a second start (the screen saver, a shortcut) hands over to the Orbis already running
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if launch_kind(&argv) == Launch::Saver {
+            if argv.iter().any(|a| a == "--keyboard") {
+                keyboard::show_on_request(app);
+            } else if launch_kind(&argv) == Launch::Saver {
                 enter_idle_saver(app);
             } else if launch_kind(&argv) == Launch::Normal {
                 app.state::<Saver>().only.store(false, Ordering::SeqCst); // opened on purpose: stay open afterwards
@@ -1930,6 +1945,15 @@ fn main() {
         .manage(faces::Faces::default())
         .setup(move |app| {
             let h = app.handle().clone();
+            keyboard::init(&h);
+            keyboard::apply(&keyboard_mode(&h));
+            if std::env::args().any(|a| a == "--keyboard") {
+                let h2 = h.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                    keyboard::show_on_request(&h2);
+                });
+            }
             *app.state::<Shared>().moves.write().unwrap() = load_moves();
             app.state::<apps::Apps>().load_cached();
             {
@@ -2006,7 +2030,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            wiki::wiki_lookup, news::news, news::check_feed, news::open_link, preview::preview_text, preview::preview_office, folder_items, activity, reclaim_report, recycle_items, drag_out, answer,
+            wiki::wiki_lookup, keyboard::keyboard_info, keyboard::keyboard_toggle, keyboard::keyboard_hide, keyboard::keyboard_move, keyboard::keyboard_key, news::news, news::check_feed, news::open_link, preview::preview_text, preview::preview_office, folder_items, activity, reclaim_report, recycle_items, drag_out, answer,
             workspaces::workspaces, workspaces::save_workspace, workspaces::delete_workspace, workspaces::open_workspace, scope_options, check_folder, status, base_graph, search, describe, describe_warm, reindex_docs, details, open_item, reveal_item,
             vscode_item, rebuild, apps_search, apps_top, apps_all, bar_apps, app_icons, pin_app, run_command, set_autostart, launch_app, sys_stats, set_kiosk, refit_window, set_theme, quit_app, system_profile, install_engine, update_settings, exit_saver, start_saver, sky_span, drive_pending, drive_choose, drive_list, drive_set, drive_ejectable, drive_eject, timers::timers_list, timers::timer_add, timers::timer_cancel, timers::timer_snooze, taskbar::taskbar_list, taskbar::taskbar_icons, taskbar::taskbar_activate, taskbar::taskbar_close, taskbar::taskbar_new, taskbar::jump_list, taskbar::jump_open, explorer::explorer_open, explorer::explorer_win, explorer::fs_list, explorer::fs_places, explorer::fs_op, explorer::fs_open, explorer::fs_clip_set, explorer::fs_clip_get, explorer::fs_menu_items, explorer::fs_menu_run, explorer::fs_watch, media::now_playing, audio::audio_card, media::now_playing_art, media::media_key, procs::net_speed, procs::top_procs, procs::end_task, archives::archive_search, archives::inside_path, archives::archive_status,
             faces::face_status, faces::face_setup, faces::face_people, faces::name_group, faces::hide_group, faces::not_this_face, faces::rename_person, faces::set_aliases, faces::face_names, faces::photos_of,
@@ -2017,6 +2041,7 @@ fn main() {
         .expect("error while building Orbis");
     app.run(|app, ev| {
         if let RunEvent::Exit = ev {
+            keyboard::stop();
             audio::stop();
             app.state::<sem::Sem>().stop();
             app.state::<voice::Voice>().stop();

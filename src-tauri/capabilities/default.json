@@ -4,7 +4,8 @@
   "windows": [
     "main",
     "companion-*",
-    "explorer-*"
+    "explorer-*",
+    "keyboard"
   ],
   "permissions": [
     "core:default",

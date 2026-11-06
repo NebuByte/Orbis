@@ -99,7 +99,7 @@ fn active(app: &AppHandle) -> Vec<Monitor> {
 /// The browser switches for a new window: the same as the main window's (tauri.conf.json). All of
 /// Orbis's windows share one WebView2 browser, which starts only once, and WebView2 refuses a window
 /// that asks for it with different switches.
-fn browser_args(app: &AppHandle) -> Option<String> {
+pub(crate) fn browser_args(app: &AppHandle) -> Option<String> {
     app.config().app.windows.iter().find(|w| w.label == "main").and_then(|w| w.additional_browser_args.clone())
 }
 
