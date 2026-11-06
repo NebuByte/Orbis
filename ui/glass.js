@@ -23,12 +23,15 @@
   const isVid = h => !isFolder(h) && QL_VID.includes(extLower(h));
 
   // ---------- what the search found, once each ----------
-  // The search's real matches come first: the words in a file's name, then the words inside it, then the words as
-  // part of a longer name. Search by meaning always answers with its nearest guesses, however far off they are (a
+  // The search's real matches come first: the words in a file's name, then the words inside it, then names and folders
+  // with a word starting that way ("Iraq" finds "Iraqi"). A word buried in a longer one isn't a match here: "Iran" is
+  // in TIRANA and MirandaNotes, which the plain list shows, since that is what a search of names does. Search by meaning always answers with its nearest guesses, however far off they are (a
   // country's name brings back unrelated PDFs), so on the board a guess has to earn its place: for a few words it must
   // contain them; for a sentence, which is what meaning is good at, it must be a strong match.
   const SENTENCE_WORDS = 4, STRONG_MEANING = 50;
-  const wordsOf = t => (t || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  // words as a person reads them: MirandaNotes is Miranda and Notes
+  const wordsOf = t => (t || '').replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2').replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, '$1 $2').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const startsWord = (w, words) => words.some(n => n.startsWith(w) || n.startsWith('\u0627\u0644' + w));   // Arabic's "the" comes first
   function meaningEarnsPlace(h, want) {
     if (want.length >= SENTENCE_WORDS) return (h.pct || 0) >= STRONG_MEANING;
     const text = (h.name + ' ' + (h.snip || '')).toLowerCase();
@@ -45,9 +48,10 @@
     if (typeof photos !== 'undefined' && photos && photos.q === pq.text) photos.sets.forEach(s => s.hits.forEach(add));
     nameHits.filter(named).forEach(add);
     if (typeof exact !== 'undefined' && exact && exact.q === pq.text) exact.hits.forEach(add);
-    nameHits.forEach(add);
+    const wordStart = h => { const n = wordsOf(pathsOf(h)); return !want.length || want.every(w => startsWord(w, n)); };
+    nameHits.filter(wordStart).forEach(add);
     semHits.filter(h => meaningEarnsPlace(h, want)).forEach(add);
-    if (typeof arcs !== 'undefined' && arcs && arcs.q === pq.text) arcs.hits.forEach(add);
+    if (typeof arcs !== 'undefined' && arcs && arcs.q === pq.text) arcs.hits.filter(wordStart).forEach(add);
     return list;
   }
   const kindName = h => isFolder(h) ? 'Folders' : isPic(h) ? 'Pictures' : isVid(h) ? 'Video' : QL_AUD.includes(extLower(h)) ? 'Sound'
@@ -83,8 +87,7 @@
       : hero ? `<button type="button" class="glhero" data-glpic="0"><img src="${thumbSrc(pathsOf(hero))}" alt=""></button>`
       : `<div class="glhero"><span class="glglyph" aria-hidden="true">${esc((pq.text.trim()[0] || '?').toUpperCase())}</span></div>`;
     const stat = (k, v, title) => `<div><dt>${k}</dt><dd title="${esc(title || v)}" dir="auto">${esc(v)}</dd></div>`;
-    const totalN = Math.max(typeof total === 'number' ? total : 0, list.length);
-    const statHtml = [stat('FOUND', num(totalN)), f.newest ? stat('NEWEST', day(f.newest.mtime).split(',')[0], f.newest.name) : '', f.largest && f.largest.size ? stat('LARGEST', fmt(f.largest.size), f.largest.name) : '', f.places.length ? stat('MOST IN', f.places[0][0].split('\\').pop() || f.places[0][0], f.places[0][0]) : ''].join('');
+    const statHtml = [stat('FOUND', num(list.length)), f.newest ? stat('NEWEST', day(f.newest.mtime).split(',')[0], f.newest.name) : '', f.largest && f.largest.size ? stat('LARGEST', fmt(f.largest.size), f.largest.name) : '', f.places.length ? stat('MOST IN', f.places[0][0].split('\\').pop() || f.places[0][0], f.places[0][0]) : ''].join('');
     const allN = list.length || 1;
     return `<div class="gloverview">${heroHtml}<div>
       ${sum ? `<div class="glsec"><h5 class="glh5">${esc(sum.label)}</h5>${r(`<p class="glsum" dir="auto">${sum.html}</p>`)}</div>` : ''}
