@@ -1,0 +1,134 @@
+/* The search board: the results laid out on a sheet of glass over the map (Ctrl+Enter, or BOARD on the results). */
+.glgo{border:0;background:transparent;color:var(--acc);font:700 9.5px var(--f-hd);letter-spacing:.18em;padding:2px 7px;margin:-2px -4px -2px 6px;border-radius:5px;cursor:pointer;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 40%,transparent)}
+.glgo:hover{background:color-mix(in srgb,var(--acc) 16%,transparent);color:var(--lit)}
+.rh{align-items:center}
+.rh #rmeta{margin-left:auto}
+
+.glass{position:fixed;inset:0;z-index:9;display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:14px;justify-items:center;padding:18px max(24px,5vw) 16px;
+  background:radial-gradient(90% 80% at 50% 42%,color-mix(in srgb,var(--bg2) 42%,transparent),color-mix(in srgb,var(--bg) 82%,transparent));animation:glFade .25s ease both}
+.glass[hidden]{display:none}
+body.saver .glass{display:none}
+body.glassed .ql{z-index:11;left:9%;right:9%;top:6%;bottom:6%;box-shadow:inset 0 0 0 1px var(--acc),0 30px 90px rgba(0,0,0,.6)}
+@keyframes glFade{from{opacity:0}to{opacity:1}}
+
+/* the search itself, in its glass field */
+.glbar{width:min(1180px,100%);display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:14px}
+.glmark{font:700 11px var(--f-hd);letter-spacing:.34em;color:var(--acc);white-space:nowrap}
+.glmark small{font:500 10.5px var(--f-mono);letter-spacing:.02em;color:var(--dim);margin-left:10px}
+.glq{min-width:min(420px,50vw);max-width:60vw;padding:7px 26px;text-align:center;border-radius:6px;font:600 14px var(--f-hd);letter-spacing:.2em;text-transform:uppercase;color:var(--lit);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  background:color-mix(in srgb,var(--acc) 12%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 45%,transparent),0 0 30px color-mix(in srgb,var(--acc) 14%,transparent)}
+.glside{justify-self:end;display:flex;align-items:center;gap:8px}
+.glchip,.glx{border:0;background:transparent;color:var(--dim);cursor:pointer;border-radius:6px}
+.glchip{height:26px;padding:0 10px;font:700 9.5px var(--f-hd);letter-spacing:.16em;box-shadow:inset 0 0 0 1px var(--line)}
+.glchip[aria-pressed="true"]{color:var(--acc);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 50%,transparent)}
+.glchip:hover{color:var(--lit)}
+.glx{width:30px;height:30px;font:300 21px/1 var(--f-ui)}
+.glx:hover{background:color-mix(in srgb,var(--acc) 16%,transparent);color:var(--lit)}
+
+/* the sheet */
+.glc{position:relative;width:min(1180px,100%);min-height:0;height:100%;display:flex;flex-direction:column;overflow:hidden;border-radius:14px;
+  background:linear-gradient(155deg,color-mix(in srgb,var(--acc) 15%,transparent),color-mix(in srgb,var(--bg) 72%,transparent) 42%,color-mix(in srgb,var(--bg2) 34%,transparent));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 42%,transparent),inset 0 1px 0 color-mix(in srgb,var(--lit) 30%,transparent),0 30px 90px rgba(0,0,0,.45);
+  backdrop-filter:blur(7px);animation:glIn .55s cubic-bezier(.2,.8,.2,1) both;transform-origin:50% 100%}
+@keyframes glIn{from{opacity:0;transform:perspective(1500px) rotateX(16deg) translateY(36px) scale(.96)}to{opacity:1;transform:none}}
+/* light crossing the glass, once */
+.glc::after{content:"";position:absolute;inset:-40% -30%;pointer-events:none;background:linear-gradient(112deg,transparent 44%,color-mix(in srgb,var(--lit) 13%,transparent) 49%,transparent 54%);animation:glLight 1.9s ease-out .15s both}
+@keyframes glLight{from{transform:translateX(-46%)}to{transform:translateX(46%)}}
+
+.glh{flex:none;display:flex;align-items:flex-end;gap:18px;padding:16px 24px 10px}
+.gltabs{display:flex;gap:4px;flex-wrap:wrap}
+.gltabs button{border:0;background:transparent;color:var(--dim);cursor:pointer;padding:5px 10px;border-radius:6px;font:700 9.5px var(--f-hd);letter-spacing:.17em;white-space:nowrap}
+.gltabs button b{font:500 10px var(--f-mono);letter-spacing:0;margin-left:5px;color:inherit;opacity:.8}
+.gltabs button:hover{color:var(--ink)}
+.gltabs button.on{color:var(--lit);background:color-mix(in srgb,var(--acc) 17%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 45%,transparent)}
+.glt{margin-left:auto;min-width:0;text-align:right}
+.glt h2{margin:0;font:700 clamp(22px,3vw,34px)/1.05 var(--f-hd);letter-spacing:.05em;text-transform:uppercase;color:var(--lit);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 0 26px color-mix(in srgb,var(--acc) 40%,transparent)}
+.glt small{display:block;margin-top:3px;font:500 10.5px var(--f-mono);color:var(--acc);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* the pages: swipe sideways (touch), the tabs, or the left and right keys */
+.glpages{flex:1;min-height:0;display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;touch-action:pan-x pan-y;overscroll-behavior:contain}
+.glpages::-webkit-scrollbar{display:none}
+.glpage{flex:0 0 100%;min-width:0;min-height:0;scroll-snap-align:start;overflow-y:auto;padding:6px 24px 16px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+
+/* a block of data settling into words, as if it were arriving */
+.glr{animation:glRes .75s ease both;animation-delay:calc(var(--d,0) * 70ms + 260ms);border-radius:3px}
+@keyframes glRes{0%,55%{color:transparent;background:color-mix(in srgb,var(--acc) 24%,transparent);filter:blur(1.5px)}100%{background:transparent;filter:none}}
+.glr *{transition:none}
+
+.gloverview{display:grid;grid-template-columns:minmax(170px,250px) minmax(0,1fr);gap:24px;align-items:start}
+.glhero{position:relative;aspect-ratio:4/5;max-height:calc(100vh - 380px);width:100%;overflow:hidden;border:0;padding:0;display:grid;place-items:center;border-radius:9px;cursor:default;color:var(--acc);
+  background:color-mix(in srgb,var(--bg) 55%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 35%,transparent)}
+button.glhero{cursor:zoom-in}
+.glhero img{width:100%;height:100%;object-fit:cover;display:block;animation:glFade .5s ease both}
+.glhero .glglyph{font:700 40px var(--f-hd);letter-spacing:.04em;color:var(--acc);opacity:.75}
+.glh5{margin:0 0 7px;font:700 10px var(--f-hd);letter-spacing:.22em;color:var(--acc)}
+.glsec + .glsec{margin-top:18px}
+.glsum{margin:0;font:13.5px/1.6 var(--f-ui);color:var(--ink);max-width:80ch;user-select:text}
+.glsum a{color:var(--acc);text-decoration:none;font:500 11px var(--f-mono);margin-left:6px}
+.glsum a:hover{color:var(--lit)}
+.glsum mark{background:color-mix(in srgb,var(--heat) 30%,transparent);color:var(--lit);border-radius:2px}
+.glfacts{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:9px 16px;margin:0}
+.glfacts div{min-width:0}
+.glfacts dt{font:600 9px var(--f-hd);letter-spacing:.16em;color:var(--dim)}
+.glfacts dd{margin:2px 0 0;font:500 14px var(--f-mono);color:var(--lit);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.glmix{display:flex;height:7px;border-radius:4px;overflow:hidden;gap:2px;margin-top:2px}
+.glmix i{display:block;min-width:3px}
+.gllegend{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:7px;font:11px var(--f-ui);color:var(--ink)}
+.gllegend span{display:inline-flex;align-items:center;gap:6px}
+.gllegend i{width:7px;height:7px;border-radius:2px}
+.gllegend b{font:500 10.5px var(--f-mono);color:var(--dim)}
+.glplaces{display:grid;gap:2px}
+.glplace{display:flex;align-items:center;gap:10px;border:0;background:transparent;text-align:left;padding:4px 8px;margin:0 -8px;border-radius:6px;color:var(--ink);cursor:pointer;font:12px var(--f-ui);min-width:0}
+.glplace:hover{background:color-mix(in srgb,var(--acc) 13%,transparent);color:var(--lit)}
+.glplace span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.glplace b{font:500 10.5px var(--f-mono);color:var(--dim)}
+
+/* lists */
+.glrows{display:grid;gap:3px}
+.glrow{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:2px 12px;width:100%;border:0;background:transparent;text-align:left;padding:8px 10px;border-radius:8px;color:var(--ink);cursor:pointer;font:13px var(--f-ui)}
+.glrow:hover{background:color-mix(in srgb,var(--acc) 12%,transparent)}
+.glrow .glk{grid-row:span 3;align-self:start;font:700 10.5px var(--f-hd);letter-spacing:.04em;text-align:center;padding:4px 0;border-radius:5px;box-shadow:inset 0 0 0 1px currentColor;overflow:hidden}
+.glrow .gln{color:var(--lit);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.glrow .glm{font:500 10.5px var(--f-mono);color:var(--dim);white-space:nowrap}
+.glrow .gls{grid-column:2/4;font-size:12px;line-height:1.45;color:var(--ink);opacity:.86;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.glrow .gls mark{background:color-mix(in srgb,var(--heat) 30%,transparent);color:var(--lit)}
+.glrow .glp{grid-column:2/4;font:10.5px var(--f-mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.glnone{padding:30px 0;text-align:center;color:var(--dim);font-size:13px}
+
+/* pictures */
+.glwall{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.glpic{min-width:0;border:0;padding:0;background:transparent;color:var(--dim);cursor:zoom-in;display:grid;gap:5px;text-align:left}
+.glpic i{display:block;aspect-ratio:4/3;overflow:hidden;border-radius:8px;background:color-mix(in srgb,var(--bg) 50%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 30%,transparent)}
+.glpic img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .2s}
+.glpic:hover img{transform:scale(1.05)}
+.glpic small{font:10px var(--f-mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* the frames along the foot: empty, then filling one at a time */
+.glstrip{width:min(1180px,100%);display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:10px;min-height:0}
+.glf{position:relative;min-width:0;border:0;padding:0;background:transparent;color:var(--dim);display:grid;gap:4px;align-content:start;font:10px var(--f-mono);cursor:default}
+.glf>i{position:relative;display:grid;place-items:center;aspect-ratio:4/3;overflow:hidden;border-radius:6px;background:
+  linear-gradient(to top right,transparent calc(50% - .5px),color-mix(in srgb,var(--acc) 30%,transparent) 50%,transparent calc(50% + .5px)),
+  linear-gradient(to bottom right,transparent calc(50% - .5px),color-mix(in srgb,var(--acc) 30%,transparent) 50%,transparent calc(50% + .5px)),
+  color-mix(in srgb,var(--acc) 6%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 35%,transparent)}
+.glf small{height:1.4em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:inherit}
+.glf.full{cursor:pointer}
+.glf.full>i{background:color-mix(in srgb,var(--bg) 62%,transparent);animation:glPop .5s cubic-bezier(.2,.9,.25,1.15) both}
+.glf.full:hover>i{box-shadow:inset 0 0 0 1px var(--acc),0 0 22px color-mix(in srgb,var(--acc) 34%,transparent)}
+.glf.spare{opacity:0;transition:opacity .6s}
+.glf img{width:100%;height:100%;object-fit:cover;display:block}
+.glf b{font:700 15px var(--f-hd);letter-spacing:.04em}
+@keyframes glPop{from{opacity:0;transform:translateY(-46px) scale(1.3) rotate(-3deg)}to{opacity:1;transform:none}}
+@media (max-width:760px),(max-height:620px){.glstrip{grid-template-columns:repeat(6,minmax(0,1fr))}.glf:nth-child(n+7){display:none}.gloverview{grid-template-columns:minmax(0,1fr)}.glhero{aspect-ratio:16/9}}
+@media (max-height:520px){.glstrip{display:none}}
+
+/* a picture spread open to fill the glass */
+.glzoom{position:fixed;inset:0;z-index:10;display:grid;place-items:center;background:color-mix(in srgb,var(--bg) 60%,transparent);animation:glFade .2s ease both;cursor:zoom-out}
+.glzoom[hidden]{display:none}
+.glzoom img{position:fixed;max-width:none;object-fit:contain;border-radius:10px;box-shadow:0 30px 90px rgba(0,0,0,.65);transition:left .34s cubic-bezier(.2,.8,.2,1),top .34s cubic-bezier(.2,.8,.2,1),width .34s cubic-bezier(.2,.8,.2,1),height .34s cubic-bezier(.2,.8,.2,1)}
+.glzcap{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);display:flex;align-items:center;gap:12px;max-width:calc(100% - 40px);padding:7px 8px 7px 14px;border-radius:9px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);font:11px var(--f-mono);color:var(--dim);cursor:default}
+.glzcap b{font:600 12.5px var(--f-ui);color:var(--lit);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.glzcap span{white-space:nowrap}
+.glzcap button{border:0;border-radius:6px;background:transparent;color:var(--acc);padding:4px 9px;cursor:pointer;font:700 9.5px var(--f-hd);letter-spacing:.14em;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 40%,transparent)}
+.glzcap button:hover{background:color-mix(in srgb,var(--acc) 15%,transparent);color:var(--lit)}
+
+@media (prefers-reduced-motion:reduce){.glass,.glc,.glc::after,.glr,.glf.full>i,.glhero img,.glzoom{animation:none}.glc::after{display:none}.glzoom img{transition:none}}

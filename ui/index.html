@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Orbis</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="glass.css">
 </head>
 <body class="idle boot">
 <canvas id="bg" aria-hidden="true"></canvas>
@@ -45,7 +46,7 @@
 
 <section class="ql" id="ql" hidden aria-label="Preview"><header class="qlh" id="qlh"></header><div class="qlb" id="qlb"></div></section>
 <section class="results" id="results" hidden aria-label="Results">
-  <div class="rh"><span id="rh">RESULTS</span><span id="rmeta"></span></div>
+  <div class="rh"><span id="rh">RESULTS</span><span id="rmeta"></span><button type="button" class="glgo" id="glassgo" title="Lay the results out on the board (Ctrl+Enter)" hidden>BOARD</button></div>
   <div class="rlist" id="rlist"></div>
   <div class="detail" id="detail" hidden aria-live="polite"></div>
 </section>
@@ -127,6 +128,7 @@
     <dt>F11</dt><dd>full screen or a window</dd>
     <dt>Shift+F11</dt><dd>which screens Orbis uses</dd>
     <dt>Ctrl+K</dt><dd>jump to the search box</dd>
+    <dt>Ctrl+Enter</dt><dd>lay the results out on the board</dd>
     <dt>Ctrl+Alt+Space</dt><dd>talk to Orbis (when voice is on)</dd>
     <dt>Win+Shift+L</dt><dd>lock with Orbis</dd>
     <dt>Ctrl+Q</dt><dd>quit (closing the window keeps Orbis in the tray)</dd>
@@ -147,5 +149,6 @@
 <script src="themes.js"></script>
 <script src="sky.js"></script>
 <script src="app.js"></script>
+<script src="glass.js"></script>
 </body>
 </html>
