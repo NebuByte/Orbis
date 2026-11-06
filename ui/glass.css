@@ -8,6 +8,9 @@
   background:radial-gradient(90% 80% at 50% 42%,color-mix(in srgb,var(--bg2) 42%,transparent),color-mix(in srgb,var(--bg) 82%,transparent));animation:glFade .25s ease both}
 .glass[hidden]{display:none}
 body.saver .glass{display:none}
+/* the map stays behind the glass; everything else steps aside (the window's own buttons stay, above the board) */
+body.glassed .brand,body.glassed .clock,body.glassed .tt,body.glassed .search,body.glassed .status>:not(.wc),body.glassed .data,body.glassed .results,body.glassed .dock,body.glassed .news,body.glassed .keys{opacity:0;pointer-events:none;transition:opacity .2s}
+body.glassed.windowed .glass{top:44px}
 body.glassed .ql{z-index:11;left:9%;right:9%;top:6%;bottom:6%;box-shadow:inset 0 0 0 1px var(--acc),0 30px 90px rgba(0,0,0,.6)}
 @keyframes glFade{from{opacity:0}to{opacity:1}}
 
@@ -27,7 +30,7 @@ body.glassed .ql{z-index:11;left:9%;right:9%;top:6%;bottom:6%;box-shadow:inset 0
 
 /* the sheet */
 .glc{position:relative;width:min(1180px,100%);min-height:0;height:100%;display:flex;flex-direction:column;overflow:hidden;border-radius:14px;
-  background:linear-gradient(155deg,color-mix(in srgb,var(--acc) 15%,transparent),color-mix(in srgb,var(--bg) 72%,transparent) 42%,color-mix(in srgb,var(--bg2) 34%,transparent));
+  background:linear-gradient(155deg,color-mix(in srgb,var(--acc) 15%,transparent),color-mix(in srgb,var(--bg) 82%,transparent) 42%,color-mix(in srgb,var(--bg2) 44%,transparent));
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 42%,transparent),inset 0 1px 0 color-mix(in srgb,var(--lit) 30%,transparent),0 30px 90px rgba(0,0,0,.45);
   backdrop-filter:blur(7px);animation:glIn .55s cubic-bezier(.2,.8,.2,1) both;transform-origin:50% 100%}
 @keyframes glIn{from{opacity:0;transform:perspective(1500px) rotateX(16deg) translateY(36px) scale(.96)}to{opacity:1;transform:none}}
@@ -59,10 +62,15 @@ body.glassed .ql{z-index:11;left:9%;right:9%;top:6%;bottom:6%;box-shadow:inset 0
 .glhero{position:relative;aspect-ratio:4/5;max-height:calc(100vh - 380px);width:100%;overflow:hidden;border:0;padding:0;display:grid;place-items:center;border-radius:9px;cursor:default;color:var(--acc);
   background:color-mix(in srgb,var(--bg) 55%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 35%,transparent)}
 button.glhero{cursor:zoom-in}
-.glhero img{width:100%;height:100%;object-fit:cover;display:block;animation:glFade .5s ease both}
+.glhero:has(img){aspect-ratio:auto;max-height:none}
+.glhero img{width:100%;height:auto;max-height:calc(100vh - 340px);object-fit:contain;display:block;animation:glFade .5s ease both}
 .glhero .glglyph{font:700 40px var(--f-hd);letter-spacing:.04em;color:var(--acc);opacity:.75}
 .glh5{margin:0 0 7px;font:700 10px var(--f-hd);letter-spacing:.22em;color:var(--acc)}
 .glsec + .glsec{margin-top:18px}
+.glcols{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:26px}
+@media (max-width:980px){.glcols{grid-template-columns:minmax(0,1fr)}}
+.glcols .glrow{padding:5px 8px;margin:0 -8px;width:calc(100% + 16px)}
+.glcols .glrow .glk{grid-row:span 2}
 .glsum{margin:0;font:13.5px/1.6 var(--f-ui);color:var(--ink);max-width:80ch;user-select:text}
 .glsum a{color:var(--acc);text-decoration:none;font:500 11px var(--f-mono);margin-left:6px}
 .glsum a:hover{color:var(--lit)}
@@ -99,7 +107,7 @@ button.glhero{cursor:zoom-in}
 .glwall{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
 .glpic{min-width:0;border:0;padding:0;background:transparent;color:var(--dim);cursor:zoom-in;display:grid;gap:5px;text-align:left}
 .glpic i{display:block;aspect-ratio:4/3;overflow:hidden;border-radius:8px;background:color-mix(in srgb,var(--bg) 50%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 30%,transparent)}
-.glpic img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .2s}
+.glpic img{width:100%;height:100%;object-fit:contain;display:block;transition:transform .2s}
 .glpic:hover img{transform:scale(1.05)}
 .glpic small{font:10px var(--f-mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
@@ -115,7 +123,7 @@ button.glhero{cursor:zoom-in}
 .glf.full>i{background:color-mix(in srgb,var(--bg) 62%,transparent);animation:glPop .5s cubic-bezier(.2,.9,.25,1.15) both}
 .glf.full:hover>i{box-shadow:inset 0 0 0 1px var(--acc),0 0 22px color-mix(in srgb,var(--acc) 34%,transparent)}
 .glf.spare{opacity:0;transition:opacity .6s}
-.glf img{width:100%;height:100%;object-fit:cover;display:block}
+.glf img{width:100%;height:100%;object-fit:contain;display:block}
 .glf b{font:700 15px var(--f-hd);letter-spacing:.04em}
 @keyframes glPop{from{opacity:0;transform:translateY(-46px) scale(1.3) rotate(-3deg)}to{opacity:1;transform:none}}
 @media (max-width:760px),(max-height:620px){.glstrip{grid-template-columns:repeat(6,minmax(0,1fr))}.glf:nth-child(n+7){display:none}.gloverview{grid-template-columns:minmax(0,1fr)}.glhero{aspect-ratio:16/9}}

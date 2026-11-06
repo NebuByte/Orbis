@@ -14,7 +14,7 @@
     <div class="glstrip" id="glstrip" aria-label="Top results"></div>
   </section>`);
   const zoomEl = mount('<div class="glzoom" id="glzoom" hidden><img id="glzi" alt=""><div class="glzcap" id="glzc"></div></div>');
-  const G = { open: false, q: '', page: 0, pages: [], frames: [], wiki: null, wikiFor: '', sig: '', timer: 0, pics: [], zoom: null, seq: 0, list: [] };
+  const G = { drawn: {}, quiet: 0, open: false, q: '', page: 0, pages: [], frames: [], wiki: null, wikiFor: '', sig: '', timer: 0, pics: [], zoom: null, seq: 0, list: [] };
   const wikiOn = () => { try { return localStorage.getItem('orbisBoardWiki') !== 'off'; } catch { return true; } };
   const pathsOf = h => { try { return hitPath(h); } catch { return ''; } };
   const extLower = h => (h.name || '').includes('.') ? h.name.split('.').pop().toLowerCase() : '';
@@ -25,7 +25,11 @@
   // ---------- what the search found, once each ----------
   function gather() {
     const seen = new Set(), list = [];
-    const add = h => { const p = pathsOf(h); if (!p || seen.has(p.toLowerCase())) return; seen.add(p.toLowerCase()); list.push(h); };
+    const add = h => {
+      const p = pathsOf(h); if (!p) return;
+      const key = !isFolder(h) && h.size ? (h.name + '|' + h.size).toLowerCase() : p.toLowerCase();   // the same file in two places shows once
+      if (seen.has(key)) return; seen.add(key); list.push(h);
+    };
     if (typeof photos !== 'undefined' && photos && photos.q === pq.text) photos.sets.forEach(s => s.hits.forEach(add));
     if (typeof exact !== 'undefined' && exact && exact.q === pq.text) exact.hits.forEach(add);
     semHits.forEach(add); nameHits.forEach(add);
@@ -72,14 +76,15 @@
       ${sum ? `<div class="glsec"><h5 class="glh5">${esc(sum.label)}</h5>${r(`<p class="glsum" dir="auto">${sum.html}</p>`)}</div>` : ''}
       ${list.length ? `<div class="glsec"><h5 class="glh5">ON THIS PC</h5>${r(`<dl class="glfacts">${statHtml}</dl>`)}</div>
       <div class="glsec"><h5 class="glh5">WHAT IT IS</h5>${r(`<div class="glmix">${f.byKind.map(([k, n]) => `<i style="flex:${n / allN};background:${KIND_TINT[k]}" title="${k}: ${n}"></i>`).join('')}</div><div class="gllegend">${f.byKind.map(([k, n]) => `<span><i style="background:${KIND_TINT[k]}"></i>${k} <b>${num(n)}</b></span>`).join('')}</div>`)}</div>` : ''}
-      ${f.places.length ? `<div class="glsec"><h5 class="glh5">WHERE IT IS</h5>${r(`<div class="glplaces">${f.places.map(([p, n]) => `<button type="button" class="glplace" data-glplace="${esc(p)}" title="${esc(p)}"><span dir="auto">${esc(shortPath(p))}</span><b>${num(n)}</b></button>`).join('')}</div>`)}</div>` : ''}
+      ${list.length ? `<div class="glsec glcols"><div><h5 class="glh5">BEST MATCHES</h5><div class="glrows">${list.slice(0, 5).map((h, i) => rowHtml(h, i, true)).join('')}</div></div>
+        ${f.places.length ? `<div><h5 class="glh5">WHERE IT IS</h5>${r(`<div class="glplaces">${f.places.map(([p, n]) => `<button type="button" class="glplace" data-glplace="${esc(p)}" title="${esc(p)}"><span dir="auto">${esc(shortPath(p))}</span><b>${num(n)}</b></button>`).join('')}</div>`)}</div>` : ''}</div>` : ''}
       ${!sum && !list.length ? `<div class="glnone">${G.wikiFor === pq.text || !wikiOn() ? 'Nothing found for this, on this PC or on Wikipedia.' : 'Looking…'}</div>` : ''}
     </div></div>`;
   }
-  function rowHtml(h, i) {
+  function rowHtml(h, i, brief) {
     const p = pathsOf(h), folder = isFolder(h), meta = folder ? (h.node ? itemsN(h.node.count) : 'folder') : `${fmt(h.size)}${h.mtime ? ' · ' + day(h.mtime).split(',')[0] : ''}`;
     return `<button type="button" class="glrow glr" style="--d:${Math.min(i, 14)}" data-glhit="${i}"><span class="glk" style="color:${tintOf(h)}">${esc(extOf(h.name, h.kind))}</span><span class="gln" dir="auto">${esc(h.name)}</span><span class="glm">${esc(meta)}</span>
-      ${h.snip ? `<span class="gls" dir="auto">${snipHtml(h.snip)}</span>` : ''}<span class="glp" dir="auto" title="${esc(showPath(p))}">${esc(inArc(p) ? shortPlace(p) : shortPath(placeOf(p) || p))}</span></button>`;
+      ${h.snip && !brief ? `<span class="gls" dir="auto">${snipHtml(h.snip)}</span>` : ''}<span class="glp" dir="auto" title="${esc(showPath(p))}">${esc(inArc(p) ? shortPlace(p) : shortPath(placeOf(p) || p))}</span></button>`;
   }
   function buildPages(list) {
     G.list = list;
@@ -109,19 +114,30 @@
   function drawTabs() {
     $('gltabs').innerHTML = G.pages.map((p, i) => `<button type="button" data-gltab="${i}" class="${i === G.page ? 'on' : ''}" aria-pressed="${i === G.page}">${p.label}${p.n ? `<b>${num(p.n)}</b>` : ''}</button>`).join('');
   }
-  function drawPages(keepScroll) {
-    const el = $('glpages'), tops = keepScroll ? [...el.children].map(c => c.scrollTop) : [];
-    el.innerHTML = G.pages.map(p => `<div class="glpage" data-key="${p.key}">${p.html}</div>`).join('');
-    [...el.children].forEach((c, i) => { if (tops[i]) c.scrollTop = tops[i]; });
+  function drawPages(again) {
+    const el = $('glpages');
     if (G.page >= G.pages.length) G.page = 0;
-    el.scrollLeft = el.clientWidth * G.page;
+    const sameKeys = again && el.children.length === G.pages.length && G.pages.every((p, i) => el.children[i].dataset.key === p.key);
+    if (sameKeys) {
+      // only a page whose contents changed is drawn again, without replaying its arrival; you stay where you are
+      G.pages.forEach((p, i) => {
+        if (G.drawn[p.key] === p.html) return;
+        const c = el.children[i], top = c.scrollTop;
+        c.innerHTML = p.html; c.scrollTop = top;
+        c.querySelectorAll('.glr').forEach(x => x.classList.remove('glr'));
+      });
+    } else {
+      el.innerHTML = G.pages.map(p => `<div class="glpage" data-key="${p.key}">${p.html}</div>`).join('');
+      G.quiet = performance.now() + 700;
+      el.scrollLeft = el.clientWidth * G.page;
+      if (again) el.querySelectorAll('.glr').forEach(x => x.classList.remove('glr'));
+    }
+    G.drawn = Object.fromEntries(G.pages.map(p => [p.key, p.html]));
     drawTabs();
-    // a redraw with data already showing doesn't replay its arrival
-    if (keepScroll) el.querySelectorAll('.glr').forEach(x => x.classList.remove('glr'));
   }
   function goPage(i) {
     const el = $('glpages'); if (!el || !G.pages.length) return;
-    G.page = (i + G.pages.length) % G.pages.length;
+    G.page = (i + G.pages.length) % G.pages.length; G.quiet = performance.now() + 700;
     el.scrollTo({ left: el.clientWidth * G.page, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     drawTabs();
   }
@@ -180,7 +196,7 @@
   function open() {
     if (G.open || !searching() || (typeof gOnly === 'function' && gOnly())) return;
     if (typeof qlOn !== 'undefined' && qlOn) closeQuick();
-    G.open = true; G.q = pq.text; G.page = 0; G.frames = []; G.wiki = null; G.wikiFor = ''; G.seq++; G.sig = signature();
+    G.open = true; G.q = pq.text; G.page = 0; G.drawn = {}; G.frames = []; G.wiki = null; G.wikiFor = ''; G.seq++; G.sig = signature();
     document.body.classList.add('glassed');
     board.hidden = false;
     $('glq').textContent = pq.text.trim();
@@ -278,7 +294,7 @@
     else goPage(Math.round(left / w));
   });
   board.addEventListener('scroll', e => {
-    if (e.target.id !== 'glpages' || dragX) return;
+    if (e.target.id !== 'glpages' || dragX || performance.now() < G.quiet) return;   // only a swipe changes the page by itself
     const i = Math.round(e.target.scrollLeft / (e.target.clientWidth || 1));
     if (i !== G.page) { G.page = i; drawTabs(); }
   }, true);
