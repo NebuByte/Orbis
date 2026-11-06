@@ -111,7 +111,7 @@
     rowsEl.querySelectorAll('.hit').forEach(x => { if (![...held.values()].some(o => o.now === x)) x.classList.remove('hit'); });
   }
   // nothing on it takes the focus, so the box you are typing in keeps it
-  box.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); const b = e.target.closest('.oskk'); if (b) press(b, e); });
+  box.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); invoke('keyboard_touched').catch(() => {}); const b = e.target.closest('.oskk'); if (b) press(b, e); });
   box.addEventListener('mousedown', e => e.preventDefault());
   box.addEventListener('click', e => e.stopPropagation());
   addEventListener('pointerup', e => release(e.pointerId));
@@ -140,11 +140,11 @@
   // the top line: what it types into (floating), and what Orbis found out about this PC
   async function status() {
     if (box.hidden || document.hidden) return;
-    let i; try { i = await invoke('keyboard_info', { mode: null }); } catch { return; }
-    q('.oskto').innerHTML = !floating ? '' : i.target ? `Typing into <b dir="auto">${esc(i.target)}</b>` : 'Click where you want to type';
+    let i; try { i = await invoke('keyboard_info'); } catch { return; }
+    q('.oskto').innerHTML = !floating ? '' : i.target ? `Typing into <b dir="auto">${esc(i.target)}</b>` : 'Touch where you want to type';
     const st = q('.oskstate');
-    st.classList.toggle('yes', i.touch > 0);
-    st.textContent = i.touch > 0 ? `TOUCH SCREEN · ${i.touch} FINGERS` : i.mode === 'always' ? 'NO TOUCH SCREEN · ALWAYS ON' : 'NO TOUCH SCREEN · SHOWN ON REQUEST';
+    st.classList.add('yes');
+    st.textContent = `TOUCH SCREEN · ${i.touch} FINGERS`;
   }
   setInterval(status, 1000);
 

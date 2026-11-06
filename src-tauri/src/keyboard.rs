@@ -1,18 +1,19 @@
-//! Orbis's on-screen keyboard. It decides by itself whether this PC needs one: with a touch screen it comes up
-//! when you touch a text box (in any app) and goes when you press a real key; without one it stays away unless
-//! you ask for it (> keyboard, or orbis.exe --keyboard). The setting can also say always or never.
+//! Orbis's on-screen keyboard. It appears only when all of these are true: this PC has an active touch screen, a
+//! text box (in any app) has just been touched, and it is switched on in Orbis's settings. A PC without a touch
+//! screen never sees it, and nothing is listened for there. It goes when you press a real key, touch somewhere that
+//! isn't a text box, or close it.
 //!
 //! In an Orbis window it is part of that window (a panel at its foot, ui/osk.js). Over another app it has to be a
-//! floating window of its own, since nothing can be drawn inside someone else's window. Either way a real key puts
-//! it away. It types into whichever window you were using: it never takes the focus, and each key goes through
-//! Windows as if it were typed. Nothing is recorded. Touches, clicks and real keys are noticed through Windows' raw
-//! input, which only says that something happened (no hooks in the way of your typing), and only while it is armed.
-//! Windows' own touch keyboard can't be drawn over, so on a touch screen it is told not to show while this one is
-//! armed; that setting is put back when Orbis exits. The sign-in screen, the lock screen and administrator prompts
-//! remain Windows' own, and Windows does not let a normal program type into an app running as administrator.
+//! floating window of its own, since nothing can be drawn inside someone else's window. It types into whichever
+//! window you were using: it never takes the focus, and each key goes through Windows as if it were typed. Nothing
+//! is recorded. Touches and real keys are noticed through Windows' raw input, which only says that something
+//! happened (no hooks in the way of your typing). Windows' own touch keyboard can't be drawn over, so it is told not
+//! to show while this one is in use; that setting is put back when Orbis exits. The sign-in screen, the lock screen
+//! and administrator prompts remain Windows' own, and Windows does not let a normal program type into an app running
+//! as administrator.
 
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -28,33 +29,29 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VIRTUAL_KEY, VK_CONTROL, VK_SHIFT,
 };
 use windows::Win32::UI::Input::{
-    GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RIDEV_INPUTSINK, RID_INPUT, RIM_TYPEHID, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
+    GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RIDEV_INPUTSINK, RID_INPUT, RIM_TYPEHID, RIM_TYPEKEYBOARD,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, IsWindow,
-    IsWindowVisible, KillTimer, PostThreadMessageW, RegisterClassW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WindowFromPoint, GA_ROOT, GWL_EXSTYLE, HWND_MESSAGE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, IsWindow,
+    IsWindowVisible, KillTimer, PostThreadMessageW, RegisterClassW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, GWL_EXSTYLE, HWND_MESSAGE,
     HWND_TOPMOST, MSG, SM_DIGITIZER, SM_MAXIMUMTOUCHES, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_INPUT, WM_QUIT, WM_TIMER, WNDCLASSW,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 const LABEL: &str = "keyboard";
-/// how long after the last touch or click to look at what has the focus (the app needs a moment to move it)
+/// how long after the last touch to look at what has the focus (the app needs a moment to move it)
 const LOOK_AFTER_MS: u32 = 180;
 
 /// the window being typed into
 static TARGET: AtomicIsize = AtomicIsize::new(0);
 /// this keyboard's own window
 static OWN: AtomicIsize = AtomicIsize::new(0);
-/// it came up by itself (so it also goes by itself; one you asked for stays until you close it)
-static BY_ITSELF: AtomicBool = AtomicBool::new(false);
 /// you moved it: it stays where you put it
 static MOVED: AtomicBool = AtomicBool::new(false);
-/// a click counts as well as a touch (the setting says always)
-static ALWAYS: AtomicBool = AtomicBool::new(false);
 /// the thread listening for touches (0: none)
 static LISTENER: AtomicU32 = AtomicU32::new(0);
-/// it listens because it should come up by itself (otherwise only while it is open)
-static ARMED: AtomicBool = AtomicBool::new(false);
+/// when one of its keys was last touched (ms since 1970): that touch isn't a touch somewhere else
+static PRESSED: AtomicU64 = AtomicU64::new(0);
 static LISTENING: AtomicBool = AtomicBool::new(false);
 /// the Orbis window it is showing inside, if it is
 static INSIDE: Mutex<Option<String>> = Mutex::new(None);
@@ -84,16 +81,20 @@ pub fn touch_points() -> i32 {
 #[derive(Serialize)]
 pub struct Info {
     touch: i32,
-    mode: String,
-    /// it will come up by itself on this PC
-    armed: bool,
+    /// switched on in Orbis's settings
+    enabled: bool,
     open: bool,
     /// the window it types into
     target: String,
 }
 
-fn armed_for(mode: &str) -> bool {
-    mode == "always" || (mode == "auto" && touch_points() > 0)
+/// Both of the things that don't depend on what you just touched.
+fn armed_for(enabled: bool) -> bool {
+    enabled && touch_points() > 0
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
 fn floating_open() -> bool {
@@ -109,8 +110,7 @@ fn orbis_window(app: &AppHandle, h: isize) -> Option<String> {
 }
 
 #[tauri::command]
-pub fn keyboard_info(mode: Option<String>, app: AppHandle) -> Info {
-    let mode = mode.unwrap_or_else(|| crate::keyboard_mode(&app));
+pub fn keyboard_info(app: AppHandle) -> Info {
     if floating_open() {
         // the top line names the app you are in now
         let fg = unsafe { GetForegroundWindow() }.0 as isize;
@@ -121,19 +121,20 @@ pub fn keyboard_info(mode: Option<String>, app: AppHandle) -> Info {
     let target = TARGET.load(Ordering::SeqCst);
     let mut title = [0u16; 160];
     let n = if target != 0 { unsafe { GetWindowTextW(hwnd(target), &mut title) } } else { 0 };
-    Info { touch: touch_points(), armed: armed_for(&mode), mode, open: is_open(), target: String::from_utf16_lossy(&title[..n.max(0) as usize]) }
+    Info { touch: touch_points(), enabled: crate::keyboard_wanted(&app), open: is_open(), target: String::from_utf16_lossy(&title[..n.max(0) as usize]) }
 }
 
-/// Follow the setting: listen for touches or don't, and keep Windows' own keyboard out of the way on a touch PC.
-pub fn apply(mode: &str) {
-    let armed = armed_for(mode);
-    ALWAYS.store(mode == "always", Ordering::SeqCst);
-    ARMED.store(armed, Ordering::SeqCst);
+/// Follow the setting and the hardware: listen for touches only when the keyboard can appear at all, and keep
+/// Windows' own keyboard out of the way only then.
+pub fn apply(enabled: bool) {
+    let armed = armed_for(enabled);
     stop_listening();
-    if armed || is_open() {
+    if armed {
         start_listening();
+    } else if let Some(app) = APP.lock().unwrap().clone() {
+        hide(&app);
     }
-    quiet_windows_keyboard(armed && touch_points() > 0);
+    quiet_windows_keyboard(armed);
 }
 
 /// Orbis is closing: Windows' keyboard gets its setting back.
@@ -150,7 +151,7 @@ const BACKUP_VALUE: &str = "TouchKeyboardTapInvokeBefore";
 /// the backup's way of saying the value wasn't set at all
 const WAS_UNSET: u32 = u32::MAX;
 
-/// "Show the touch keyboard: never" while armed. What was there is kept in the registry, so it comes back even if
+/// "Show the touch keyboard: never" while this one is in use. What was there is kept in the registry, so it comes back even if
 /// Orbis was killed before it could put it back (the next start, or a change of the setting, does it).
 fn quiet_windows_keyboard(quiet: bool) {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
@@ -209,18 +210,16 @@ fn start_listening() {
     std::thread::spawn(listen);
 }
 
-/// A touch or click just ended: a text box has the focus now, or it doesn't.
+/// A touch just ended: a text box has the focus now, or it doesn't.
 fn looked(app: &AppHandle, uia: &IUIAutomation) {
     let fg = unsafe { GetForegroundWindow() }.0 as isize;
-    if fg == 0 || fg == OWN.load(Ordering::SeqCst) {
+    if fg == 0 || fg == OWN.load(Ordering::SeqCst) || now_ms().saturating_sub(PRESSED.load(Ordering::SeqCst)) < 800 {
         return;
     }
     if unsafe { focus_takes_text(uia) } {
         TARGET.store(fg, Ordering::SeqCst);
-        // also when it is open in the wrong place: it follows you from Orbis to another app and back
-        let by_itself = !is_open() || BY_ITSELF.load(Ordering::SeqCst);
-        show(app, by_itself);
-    } else if BY_ITSELF.load(Ordering::SeqCst) && is_open() {
+        show(app); // also when it is open in the wrong place: it follows you from Orbis to another app and back
+    } else if is_open() {
         hide(app);
     }
 }
@@ -268,11 +267,6 @@ unsafe extern "system" fn on_message(win: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                 if !raw.header.hDevice.is_invalid() && raw.data.keyboard.Flags & KEY_UP == 0 {
                     send_look(Look::RealKey);
                 }
-            } else if kind == RIM_TYPEMOUSE.0 {
-                const LEFT_UP: u16 = 0x0002;
-                if raw.data.mouse.Anonymous.Anonymous.usButtonFlags & LEFT_UP != 0 && !over_own_window() {
-                    let _ = SetTimer(Some(win), 1, LOOK_AFTER_MS, None);
-                }
             }
             DefWindowProcW(win, msg, w, l)
         }
@@ -285,15 +279,6 @@ unsafe extern "system" fn on_message(win: HWND, msg: u32, w: WPARAM, l: LPARAM) 
     }
 }
 
-unsafe fn over_own_window() -> bool {
-    let mut p = Default::default();
-    if GetCursorPos(&mut p).is_err() {
-        return false;
-    }
-    let at = WindowFromPoint(p);
-    windows::Win32::UI::WindowsAndMessaging::GetAncestor(at, GA_ROOT).0 as isize == OWN.load(Ordering::SeqCst)
-}
-
 fn listen() {
     unsafe {
         LISTENER.store(GetCurrentThreadId(), Ordering::SeqCst);
@@ -302,10 +287,7 @@ fn listen() {
         RegisterClassW(&wc); // the second start finds it registered, which is fine
         let Ok(win) = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!(""), WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None) else { return };
         let dev = |page: u16, usage: u16| RAWINPUTDEVICE { usUsagePage: page, usUsage: usage, dwFlags: RIDEV_INPUTSINK, hwndTarget: win };
-        let mut wanted = vec![dev(0x0D, 0x04), dev(0x0D, 0x02), dev(0x01, 0x06)]; // touch screen, pen, keyboard
-        if ALWAYS.load(Ordering::SeqCst) {
-            wanted.push(dev(0x01, 0x02)); // mouse
-        }
+        let wanted = [dev(0x0D, 0x04), dev(0x0D, 0x02), dev(0x01, 0x06)]; // touch screen, pen, keyboard
         let _ = RegisterRawInputDevices(&wanted, std::mem::size_of::<RAWINPUTDEVICE>() as u32);
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
@@ -320,6 +302,19 @@ fn listen() {
 static APP: Mutex<Option<AppHandle>> = Mutex::new(None);
 pub fn init(app: &AppHandle) {
     *APP.lock().unwrap() = Some(app.clone());
+    // a touch screen can be plugged in, or taken away, while Orbis runs
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let mut had = touch_points() > 0;
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            let has = touch_points() > 0;
+            if has != had {
+                had = has;
+                apply(crate::keyboard_wanted(&app));
+            }
+        }
+    });
 }
 
 fn window(app: &AppHandle) -> Option<isize> {
@@ -368,13 +363,14 @@ fn place(own: isize) {
     }
 }
 
-fn show(app: &AppHandle, by_itself: bool) {
+fn show(app: &AppHandle) {
+    if touch_points() == 0 {
+        return;
+    }
     let fg = unsafe { GetForegroundWindow() }.0 as isize;
     if fg != 0 && fg != OWN.load(Ordering::SeqCst) {
         TARGET.store(fg, Ordering::SeqCst);
     }
-    BY_ITSELF.store(by_itself, Ordering::SeqCst);
-    start_listening();
     // in one of Orbis's own windows it is part of that window
     if let Some(label) = orbis_window(app, TARGET.load(Ordering::SeqCst)) {
         show_inside(app, &label);
@@ -418,45 +414,19 @@ fn hide_floating() {
 }
 
 fn hide(app: &AppHandle) {
-    BY_ITSELF.store(false, Ordering::SeqCst);
     close_inside(app);
     hide_floating();
-    // on a PC where it doesn't come up by itself, nothing is listened for while it is away
-    if !ARMED.load(Ordering::SeqCst) {
-        stop_listening();
-    }
-}
-
-/// Bring it up on request, whatever this PC has (making a window waits on the window thread: never from it).
-pub fn show_on_request(app: &AppHandle) {
-    let app = app.clone();
-    std::thread::spawn(move || show(&app, false));
-}
-
-/// orbis.exe --keyboard: Orbis to the front, with the keyboard in it.
-pub fn show_in_main(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
-    BY_ITSELF.store(false, Ordering::SeqCst);
-    start_listening();
-    show_inside(app, "main");
-}
-
-#[tauri::command]
-pub fn keyboard_toggle(app: AppHandle) {
-    if is_open() {
-        hide(&app);
-    } else {
-        show_on_request(&app);
-    }
 }
 
 #[tauri::command]
 pub fn keyboard_hide(app: AppHandle) {
     hide(&app);
+}
+
+/// One of its keys is being touched (so the touch doesn't count as touching somewhere else).
+#[tauri::command]
+pub fn keyboard_touched() {
+    PRESSED.store(now_ms(), Ordering::SeqCst);
 }
 
 /// A page just loaded: whether the keyboard should be showing in it.
@@ -502,6 +472,7 @@ fn key(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
 /// One press: text (any language, it needs no keyboard layout), or a key by its code (Enter, the arrows, Ctrl+C...).
 #[tauri::command]
 pub fn keyboard_key(text: Option<String>, vk: Option<u16>, ctrl: bool, shift: bool) -> Result<(), String> {
+    PRESSED.store(now_ms(), Ordering::SeqCst);
     aim();
     let mut seq: Vec<INPUT> = Vec::new();
     let none = KEYBD_EVENT_FLAGS(0);
@@ -541,8 +512,7 @@ pub fn keyboard_key(text: Option<String>, vk: Option<u16>, ctrl: bool, shift: bo
 mod tests {
     use super::armed_for;
     #[test]
-    fn the_setting_decides() {
-        assert!(armed_for("always"));
-        assert!(!armed_for("never"));
+    fn switched_off_it_never_appears() {
+        assert!(!armed_for(false));
     }
 }

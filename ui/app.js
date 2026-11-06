@@ -361,7 +361,7 @@ function calc(expr) {
 const calcText = v => Math.abs(v) >= 1e15 || (v && Math.abs(v) < 1e-6) ? v.toExponential(6) : (+v.toPrecision(12)).toLocaleString('en-US', { maximumFractionDigits: 10 });
 // "> command": the same fixed list Rust accepts, plus theme switching
 const COMMANDS = [
-  ['explorer', 'Orbis Explorer'], ['keyboard', 'On-screen keyboard'], ['timers', 'Timers & alarms'], ['settings', 'Settings'], ['wifi', 'Wi-Fi'], ['bluetooth', 'Bluetooth'], ['display', 'Display'], ['sound', 'Sound'],
+  ['explorer', 'Orbis Explorer'], ['timers', 'Timers & alarms'], ['settings', 'Settings'], ['wifi', 'Wi-Fi'], ['bluetooth', 'Bluetooth'], ['display', 'Display'], ['sound', 'Sound'],
   ['updates', 'Windows Update'], ['apps', 'Installed apps'], ['storage', 'Storage'], ['power', 'Power & sleep'],
   ['taskmgr', 'Task Manager'], ['control', 'Control Panel'], ['terminal', 'Terminal'], ['recycle', 'Recycle Bin'],
   ['downloads', 'Downloads'], ['documents', 'Documents'], ['reindex', 'Re-scan drives'], ['reclaim', 'Reclaim space'], ['lock', 'Lock with Orbis'],
@@ -381,7 +381,6 @@ function matchCommands(t) {
 let armed = null;   // a command waiting for its second Enter (sleep, restart, shut down, sign out)
 async function runCmd(c) {
   if (c.key === 'reclaim') { openReclaim(); return true; }
-  if (c.key === 'keyboard') { invoke('keyboard_toggle').catch(e => toast(String(e))); return true; }
   if (c.key === 'explorer') { invoke('explorer_open', { path: '' }).catch(e => toast(String(e))); return true; }
   if (c.key === 'timers') { openTimers(true); return true; }
   if (c.key === 'workspaces') { openWs(); return true; }
@@ -2306,15 +2305,15 @@ $('psem').onclick = () => {
 };
 $('psetup').onclick = () => { $('pop').hidden = true; openSetup(false); };
 $('ptray').onclick = () => setPrefs({ tray_start: !setting('tray_start', false) });
-// the on-screen keyboard: Orbis finds out whether this PC needs it; the button goes auto, always, never
+// the touch keyboard: the switch only exists on a PC with a touch screen (one plugged in later shows it)
 async function renderKbPref() {
-  let i; try { i = await invoke('keyboard_info', { mode: null }); } catch { return; }
-  const b = $('pkb'), word = { auto: 'Auto', always: 'Always', never: 'Never' }[i.mode] || 'Auto';
-  b.textContent = `On-screen keyboard: ${word}`;
-  b.title = i.mode === 'auto' ? (i.touch > 0 ? `This PC has a touch screen (${i.touch} fingers): the keyboard comes up when you touch a text box.` : 'This PC has no touch screen, so it stays away. "> keyboard" still brings it up.')
-    : i.mode === 'always' ? 'It comes up whenever you touch or click a text box.' : 'It only comes up when you ask for it ("> keyboard").';
+  let i; try { i = await invoke('keyboard_info'); } catch { return; }
+  const b = $('pkb');
+  b.hidden = i.touch < 1;
+  b.setAttribute('aria-pressed', i.enabled);
 }
-$('pkb').onclick = async () => { const n = { auto: 'always', always: 'never', never: 'auto' }[setting('keyboard', 'auto')] || 'auto'; await setPrefs({ keyboard: n }); renderKbPref(); };
+$('pkb').onclick = async () => { await setPrefs({ touch_keyboard: !setting('touch_keyboard', true) }); renderKbPref(); };
+setInterval(renderKbPref, 5000);
 renderKbPref();
 $('pcap').onclick = e => { if (e.target.id === 'pretry') { setPrefs({ perf_cap: 0 }).then(() => { computeCaps(); toast('Orbis will try the smoother settings again'); }); } };
 // the screen saver in one row: OFF, or the idle minutes before Orbis comes on
