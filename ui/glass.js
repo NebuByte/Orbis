@@ -23,16 +23,30 @@
   const isVid = h => !isFolder(h) && QL_VID.includes(extLower(h));
 
   // ---------- what the search found, once each ----------
+  // The search's real matches come first: the words in a file's name, then the words inside it, then the words as
+  // part of a longer name. Search by meaning always answers with its nearest guesses, however far off they are (a
+  // country's name brings back unrelated PDFs), so on the board a guess has to earn its place: for a few words it must
+  // contain them; for a sentence, which is what meaning is good at, it must be a strong match.
+  const SENTENCE_WORDS = 4, STRONG_MEANING = 50;
+  const wordsOf = t => (t || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  function meaningEarnsPlace(h, want) {
+    if (want.length >= SENTENCE_WORDS) return (h.pct || 0) >= STRONG_MEANING;
+    const text = (h.name + ' ' + (h.snip || '')).toLowerCase();
+    return want.length > 0 && want.every(w => text.includes(w));
+  }
   function gather() {
-    const seen = new Set(), list = [];
+    const seen = new Set(), list = [], want = wordsOf(pq.text);
     const add = h => {
       const p = pathsOf(h); if (!p) return;
       const key = !isFolder(h) && h.size ? (h.name + '|' + h.size).toLowerCase() : p.toLowerCase();   // the same file in two places shows once
       if (seen.has(key)) return; seen.add(key); list.push(h);
     };
+    const named = h => { const n = wordsOf(h.name); return want.length > 0 && want.every(w => n.includes(w)); };
     if (typeof photos !== 'undefined' && photos && photos.q === pq.text) photos.sets.forEach(s => s.hits.forEach(add));
+    nameHits.filter(named).forEach(add);
     if (typeof exact !== 'undefined' && exact && exact.q === pq.text) exact.hits.forEach(add);
-    semHits.forEach(add); nameHits.forEach(add);
+    nameHits.forEach(add);
+    semHits.filter(h => meaningEarnsPlace(h, want)).forEach(add);
     if (typeof arcs !== 'undefined' && arcs && arcs.q === pq.text) arcs.hits.forEach(add);
     return list;
   }
@@ -82,7 +96,8 @@
     </div></div>`;
   }
   function rowHtml(h, i, brief) {
-    const p = pathsOf(h), folder = isFolder(h), meta = folder ? (h.node ? itemsN(h.node.count) : 'folder') : `${fmt(h.size)}${h.mtime ? ' · ' + day(h.mtime).split(',')[0] : ''}`;
+    const p = pathsOf(h), folder = isFolder(h), why = h.src === 'sem' ? `${h.pct}% by meaning · ` : h.exact ? 'inside it · ' : '';
+    const meta = why + (folder ? (h.node ? itemsN(h.node.count) : 'folder') : `${fmt(h.size)}${h.mtime ? ' · ' + day(h.mtime).split(',')[0] : ''}`);
     return `<button type="button" class="glrow glr" style="--d:${Math.min(i, 14)}" data-glhit="${i}"><span class="glk" style="color:${tintOf(h)}">${esc(extOf(h.name, h.kind))}</span><span class="gln" dir="auto">${esc(h.name)}</span><span class="glm">${esc(meta)}</span>
       ${h.snip && !brief ? `<span class="gls" dir="auto">${snipHtml(h.snip)}</span>` : ''}<span class="glp" dir="auto" title="${esc(showPath(p))}">${esc(inArc(p) ? shortPlace(p) : shortPath(placeOf(p) || p))}</span></button>`;
   }
