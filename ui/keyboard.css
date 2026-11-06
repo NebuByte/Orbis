@@ -8,7 +8,7 @@ html:has(body.oskwin){height:100%;background:transparent}
 .oskbox[hidden]{display:none}
 .oskwin .oskbox{position:fixed;inset:0}
 /* inside Orbis: at the foot of the window */
-.oskbox.panel{position:fixed;z-index:14;left:50%;bottom:8px;transform:translateX(-50%);width:min(1180px,calc(100vw - 24px));height:min(424px,calc((100vw - 24px) / 2.78),46vh);filter:drop-shadow(0 12px 38px rgba(0,0,0,.55))}
+.oskbox.panel{position:fixed;z-index:14;left:50%;bottom:8px;transform:translateX(-50%);width:min(1180px,calc(100vw - 24px),calc(33vh * 3.4));height:min(33vh,calc((100vw - 24px) / 3.4));filter:drop-shadow(0 12px 38px rgba(0,0,0,.55))}
 .osk{height:100%;display:flex;flex-direction:column;gap:.7cqw;padding:.7cqw .9cqw .9cqw;border-radius:1.5cqw;overflow:hidden;color:var(--ink);
   background:linear-gradient(160deg,color-mix(in srgb,var(--acc) 12%,var(--bg)),var(--bg) 46%,color-mix(in srgb,var(--bg2) 42%,var(--bg)));
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 45%,transparent),inset 0 1px 0 color-mix(in srgb,var(--lit) 30%,transparent);animation:oskIn .3s cubic-bezier(.2,.8,.2,1) both}
