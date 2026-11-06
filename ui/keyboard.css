@@ -1,36 +1,49 @@
-/* Orbis's on-screen keyboard: its own window, sized by the screen, so everything here follows the window's width. */
-:root{--bg:#020b1c;--bg2:#0b2d5c;--acc:#8fd3ff;--lit:#f4fbff;--ink:#d7e9fb;--dim:#55769a;--line:#1b3f68;--heat:#ffc46b;
-  --f-ui:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;--f-hd:Bahnschrift,"Segoe UI",sans-serif;--f-mono:"Cascadia Mono",Consolas,monospace;color-scheme:dark}
-*{box-sizing:border-box}
-html,body{height:100%;margin:0;overflow:hidden;background:transparent;user-select:none;-webkit-user-select:none;touch-action:none}
-.kb{position:fixed;inset:0;display:flex;flex-direction:column;gap:.7vw;padding:.7vw .9vw .9vw;border-radius:1.5vw;overflow:hidden;color:var(--ink);
+/* Orbis's on-screen keyboard: a panel inside an Orbis window, or a floating window of its own over another app.
+   Everything inside it follows the keyboard's own width (cqw). */
+.oskwin{--bg:#020b1c;--bg2:#0b2d5c;--acc:#8fd3ff;--lit:#f4fbff;--ink:#d7e9fb;--dim:#55769a;--line:#1b3f68;--heat:#ffc46b;
+  --f-ui:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;--f-hd:Bahnschrift,"Segoe UI",sans-serif;--f-mono:"Cascadia Mono",Consolas,monospace;
+  height:100vh;margin:0;overflow:hidden;background:transparent;color-scheme:dark}
+html:has(body.oskwin){height:100%;background:transparent}
+.oskbox{container-type:inline-size;user-select:none;-webkit-user-select:none;touch-action:none}
+.oskbox[hidden]{display:none}
+.oskwin .oskbox{position:fixed;inset:0}
+/* inside Orbis: at the foot of the window */
+.oskbox.panel{position:fixed;z-index:14;left:50%;bottom:8px;transform:translateX(-50%);width:min(1180px,calc(100vw - 24px));height:min(424px,calc((100vw - 24px) / 2.78),46vh);filter:drop-shadow(0 12px 38px rgba(0,0,0,.55))}
+.osk{height:100%;display:flex;flex-direction:column;gap:.7cqw;padding:.7cqw .9cqw .9cqw;border-radius:1.5cqw;overflow:hidden;color:var(--ink);
   background:linear-gradient(160deg,color-mix(in srgb,var(--acc) 12%,var(--bg)),var(--bg) 46%,color-mix(in srgb,var(--bg2) 42%,var(--bg)));
-  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 45%,transparent),inset 0 1px 0 color-mix(in srgb,var(--lit) 30%,transparent);animation:kIn .3s cubic-bezier(.2,.8,.2,1) both}
-@keyframes kIn{from{opacity:0;transform:translateY(5vh) scale(.985)}to{opacity:1;transform:none}}
-.kh{flex:none;height:2.6vw;min-height:20px;display:flex;align-items:center;gap:1.2vw;padding:0 .3vw 0 .6vw;cursor:grab;touch-action:none}
-.kh:active{cursor:grabbing}
-.kbrand{display:inline-flex;align-items:center;gap:.5vw;font:700 max(9px,.95vw) var(--f-hd);letter-spacing:.32em;color:var(--acc)}
-.kbrand svg{width:max(12px,1.25vw);height:max(12px,1.25vw)}
-.kto{flex:1;min-width:0;font:max(9px,.95vw) var(--f-ui);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.kto b{color:var(--ink);font-weight:600}
-.kstate{font:600 max(8px,.8vw) var(--f-hd);letter-spacing:.14em;color:var(--dim);white-space:nowrap}
-.kstate.yes{color:var(--acc)}
-.kx{width:2.6vw;height:2.6vw;min-width:20px;min-height:20px;border:0;border-radius:.5vw;background:transparent;color:var(--dim);font:300 max(15px,1.9vw)/1 var(--f-ui);cursor:pointer;touch-action:none}
-.kx:hover{background:color-mix(in srgb,#e5484d 24%,transparent);color:#fff}
-.krows{flex:1;min-height:0;display:grid;grid-auto-rows:minmax(0,1fr);gap:.5vw}
-.krow{display:flex;gap:.5vw;min-height:0}
-.k{position:relative;flex:1 1 0;min-width:0;border:0;padding:0;border-radius:.65vw;cursor:pointer;touch-action:none;display:grid;place-items:center;color:var(--lit);
-  background:color-mix(in srgb,var(--acc) 9%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 20%,transparent);font:500 max(12px,1.85vw)/1 var(--f-ui);transition:background .16s,box-shadow .16s,transform .08s}
-.k:hover{background:color-mix(in srgb,var(--acc) 16%,transparent)}
-.k small{position:absolute;right:.5vw;top:.38vw;font:400 max(8px,.9vw)/1 var(--f-ui);color:var(--dim)}
-.k.fn{color:var(--acc);font:700 max(9px,1.02vw)/1 var(--f-hd);letter-spacing:.12em;background:color-mix(in srgb,var(--bg2) 44%,transparent)}
-.k.fn svg{width:max(14px,1.8vw);height:max(14px,1.8vw);fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.k.on{color:var(--bg);background:var(--acc);box-shadow:0 0 1.4vw color-mix(in srgb,var(--acc) 55%,transparent)}
-.k.on small{color:var(--bg)}
-.k.hit{background:var(--acc);color:var(--bg);transform:scale(.96);box-shadow:0 0 1.8vw color-mix(in srgb,var(--acc) 80%,transparent);transition:none}
-.k.hit small{color:var(--bg)}
-.k.go{background:color-mix(in srgb,var(--acc) 26%,transparent);color:var(--lit)}
-.k.space{color:var(--dim);font:500 max(9px,.95vw) var(--f-hd);letter-spacing:.3em}
-.ar .k:not(.fn):not(.space){font-family:"Segoe UI",Tahoma,sans-serif}
-.w125{flex-grow:1.25}.w15{flex-grow:1.5}.w175{flex-grow:1.75}.w2{flex-grow:2}.w225{flex-grow:2.25}.w6{flex-grow:6}
-@media (prefers-reduced-motion:reduce){.kb{animation:none}.k{transition:none}.k.hit{transform:none}}
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 45%,transparent),inset 0 1px 0 color-mix(in srgb,var(--lit) 30%,transparent);animation:oskIn .3s cubic-bezier(.2,.8,.2,1) both}
+@keyframes oskIn{from{opacity:0;transform:translateY(24px) scale(.985)}to{opacity:1;transform:none}}
+.oskh{flex:none;height:2.6cqw;min-height:20px;display:flex;align-items:center;gap:1.2cqw;padding:0 .3cqw 0 .6cqw;touch-action:none}
+.oskwin .oskh{cursor:grab}
+.oskwin .oskh:active{cursor:grabbing}
+.oskbrand{display:inline-flex;align-items:center;gap:.5cqw;font:700 max(9px,.95cqw) var(--f-hd);letter-spacing:.32em;color:var(--acc)}
+.oskbrand svg{width:max(12px,1.25cqw);height:max(12px,1.25cqw)}
+.oskto{flex:1;min-width:0;font:max(9px,.95cqw) var(--f-ui);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.oskto b{color:var(--ink);font-weight:600}
+.oskstate{font:600 max(8px,.8cqw) var(--f-hd);letter-spacing:.14em;color:var(--dim);white-space:nowrap}
+.oskstate.yes{color:var(--acc)}
+.oskx{width:2.6cqw;height:2.6cqw;min-width:20px;min-height:20px;border:0;border-radius:.5cqw;background:transparent;color:var(--dim);font:300 max(15px,1.9cqw)/1 var(--f-ui);cursor:pointer;touch-action:none}
+.oskx:hover{background:color-mix(in srgb,#e5484d 24%,transparent);color:#fff}
+.oskrows{flex:1;min-height:0;display:grid;grid-auto-rows:minmax(0,1fr);gap:.5cqw}
+.oskrow{display:flex;gap:.5cqw;min-height:0}
+.oskk{position:relative;flex:1 1 0;min-width:0;border:0;padding:0;border-radius:.65cqw;cursor:pointer;touch-action:none;display:grid;place-items:center;color:var(--lit);
+  background:color-mix(in srgb,var(--acc) 9%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 20%,transparent);font:500 max(12px,1.85cqw)/1 var(--f-ui);transition:background .16s,box-shadow .16s,transform .08s}
+.oskk:hover{background:color-mix(in srgb,var(--acc) 16%,transparent)}
+.oskk small{position:absolute;right:.5cqw;top:.38cqw;font:400 max(8px,.9cqw)/1 var(--f-ui);color:var(--dim)}
+.oskk.fn{color:var(--acc);font:700 max(9px,1.02cqw)/1 var(--f-hd);letter-spacing:.12em;background:color-mix(in srgb,var(--bg2) 44%,transparent)}
+.oskk.fn svg{width:max(14px,1.8cqw);height:max(14px,1.8cqw);fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.oskk.on{color:var(--bg);background:var(--acc);box-shadow:0 0 1.4cqw color-mix(in srgb,var(--acc) 55%,transparent)}
+.oskk.on small{color:var(--bg)}
+.oskk.hit{background:var(--acc);color:var(--bg);transform:scale(.96);box-shadow:0 0 1.8cqw color-mix(in srgb,var(--acc) 80%,transparent);transition:none}
+.oskk.hit small{color:var(--bg)}
+.oskk.go{background:color-mix(in srgb,var(--acc) 26%,transparent);color:var(--lit)}
+.oskk.space{color:var(--dim);font:500 max(9px,.95cqw) var(--f-hd);letter-spacing:.3em}
+.osk.ar .oskk:not(.fn):not(.space){font-family:"Segoe UI",Tahoma,sans-serif}
+.oskw125{flex-grow:1.25}.oskw15{flex-grow:1.5}.oskw175{flex-grow:1.75}.oskw2{flex-grow:2}.oskw225{flex-grow:2.25}.oskw6{flex-grow:6}
+/* the window makes room: what you are typing into stays above the keys */
+body.kbup .search{bottom:calc(var(--kbh) + 8px)}
+body.kbup .results{bottom:calc(var(--kbh) + 58px);max-height:calc(100% - var(--kbh) - 138px)}
+body.kbup .glass{bottom:var(--kbh)}
+body.kbup .dock,body.kbup .keys,body.kbup .news{opacity:0;pointer-events:none}
+body.kbup .ql{bottom:calc(var(--kbh) + 8px)}
+@media (prefers-reduced-motion:reduce){.osk{animation:none}.oskk{transition:none}.oskk.hit{transform:none}}

@@ -2,7 +2,9 @@
 //! when you touch a text box (in any app) and goes when you press a real key; without one it stays away unless
 //! you ask for it (> keyboard, or orbis.exe --keyboard). The setting can also say always or never.
 //!
-//! It types into whichever window you were using: its own window never takes the focus, and each key goes through
+//! In an Orbis window it is part of that window (a panel at its foot, ui/osk.js). Over another app it has to be a
+//! floating window of its own, since nothing can be drawn inside someone else's window. Either way a real key puts
+//! it away. It types into whichever window you were using: it never takes the focus, and each key goes through
 //! Windows as if it were typed. Nothing is recorded. Touches, clicks and real keys are noticed through Windows' raw
 //! input, which only says that something happened (no hooks in the way of your typing), and only while it is armed.
 //! Windows' own touch keyboard can't be drawn over, so on a touch screen it is told not to show while this one is
@@ -13,7 +15,7 @@ use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
@@ -51,6 +53,11 @@ static MOVED: AtomicBool = AtomicBool::new(false);
 static ALWAYS: AtomicBool = AtomicBool::new(false);
 /// the thread listening for touches (0: none)
 static LISTENER: AtomicU32 = AtomicU32::new(0);
+/// it listens because it should come up by itself (otherwise only while it is open)
+static ARMED: AtomicBool = AtomicBool::new(false);
+static LISTENING: AtomicBool = AtomicBool::new(false);
+/// the Orbis window it is showing inside, if it is
+static INSIDE: Mutex<Option<String>> = Mutex::new(None);
 static LOOK: Mutex<Option<Sender<Look>>> = Mutex::new(None);
 
 enum Look {
@@ -89,15 +96,22 @@ fn armed_for(mode: &str) -> bool {
     mode == "always" || (mode == "auto" && touch_points() > 0)
 }
 
-fn is_open() -> bool {
+fn floating_open() -> bool {
     let own = OWN.load(Ordering::SeqCst);
     own != 0 && unsafe { IsWindowVisible(hwnd(own)).as_bool() }
+}
+fn is_open() -> bool {
+    floating_open() || INSIDE.lock().unwrap().is_some()
+}
+/// The label of the Orbis window with this handle (the floating keyboard itself doesn't count).
+fn orbis_window(app: &AppHandle, h: isize) -> Option<String> {
+    app.webview_windows().into_iter().find(|(label, w)| label != LABEL && w.hwnd().map(|x| x.0 as isize == h).unwrap_or(false)).map(|(label, _)| label)
 }
 
 #[tauri::command]
 pub fn keyboard_info(mode: Option<String>, app: AppHandle) -> Info {
     let mode = mode.unwrap_or_else(|| crate::keyboard_mode(&app));
-    if is_open() {
+    if floating_open() {
         // the top line names the app you are in now
         let fg = unsafe { GetForegroundWindow() }.0 as isize;
         if fg != 0 && fg != OWN.load(Ordering::SeqCst) {
@@ -114,8 +128,9 @@ pub fn keyboard_info(mode: Option<String>, app: AppHandle) -> Info {
 pub fn apply(mode: &str) {
     let armed = armed_for(mode);
     ALWAYS.store(mode == "always", Ordering::SeqCst);
+    ARMED.store(armed, Ordering::SeqCst);
     stop_listening();
-    if armed {
+    if armed || is_open() {
         start_listening();
     }
     quiet_windows_keyboard(armed && touch_points() > 0);
@@ -157,6 +172,7 @@ fn quiet_windows_keyboard(quiet: bool) {
 
 // ---------- noticing a touch, a click or a real key ----------
 fn stop_listening() {
+    LISTENING.store(false, Ordering::SeqCst);
     let id = LISTENER.swap(0, Ordering::SeqCst);
     if id != 0 {
         unsafe {
@@ -167,6 +183,9 @@ fn stop_listening() {
 }
 
 fn start_listening() {
+    if LISTENING.swap(true, Ordering::SeqCst) {
+        return;
+    }
     let Some(app) = APP.lock().unwrap().clone() else { return };
     let (tx, rx) = channel();
     *LOOK.lock().unwrap() = Some(tx);
@@ -179,8 +198,8 @@ fn start_listening() {
         while let Ok(what) = rx.recv() {
             match what {
                 Look::RealKey => {
-                    if BY_ITSELF.load(Ordering::SeqCst) && is_open() {
-                        hide();
+                    if is_open() {
+                        hide(&app);
                     }
                 }
                 Look::Focus => looked(&app, &uia),
@@ -198,11 +217,11 @@ fn looked(app: &AppHandle, uia: &IUIAutomation) {
     }
     if unsafe { focus_takes_text(uia) } {
         TARGET.store(fg, Ordering::SeqCst);
-        if !is_open() {
-            show(app, true);
-        }
+        // also when it is open in the wrong place: it follows you from Orbis to another app and back
+        let by_itself = !is_open() || BY_ITSELF.load(Ordering::SeqCst);
+        show(app, by_itself);
     } else if BY_ITSELF.load(Ordering::SeqCst) && is_open() {
-        hide();
+        hide(app);
     }
 }
 
@@ -354,24 +373,57 @@ fn show(app: &AppHandle, by_itself: bool) {
     if fg != 0 && fg != OWN.load(Ordering::SeqCst) {
         TARGET.store(fg, Ordering::SeqCst);
     }
+    BY_ITSELF.store(by_itself, Ordering::SeqCst);
+    start_listening();
+    // in one of Orbis's own windows it is part of that window
+    if let Some(label) = orbis_window(app, TARGET.load(Ordering::SeqCst)) {
+        show_inside(app, &label);
+        return;
+    }
+    close_inside(app);
+    let was_open = floating_open();
     let Some(own) = window(app) else { return };
-    if !MOVED.load(Ordering::SeqCst) {
+    if !MOVED.load(Ordering::SeqCst) && !was_open {
         place(own);
     }
-    BY_ITSELF.store(by_itself, Ordering::SeqCst);
     unsafe {
         let _ = ShowWindow(hwnd(own), SW_SHOWNOACTIVATE);
         let _ = SetWindowPos(hwnd(own), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
 }
 
-fn hide() {
+fn show_inside(app: &AppHandle, label: &str) {
+    hide_floating();
+    let mut inside = INSIDE.lock().unwrap();
+    if let Some(old) = inside.as_ref().filter(|old| old.as_str() != label) {
+        let _ = app.emit_to(old.as_str(), "keyboard-panel", false);
+    }
+    *inside = Some(label.to_string());
+    let _ = app.emit_to(label, "keyboard-panel", true);
+}
+
+fn close_inside(app: &AppHandle) {
+    if let Some(old) = INSIDE.lock().unwrap().take() {
+        let _ = app.emit_to(old.as_str(), "keyboard-panel", false);
+    }
+}
+
+fn hide_floating() {
     let own = OWN.load(Ordering::SeqCst);
-    BY_ITSELF.store(false, Ordering::SeqCst);
     if own != 0 {
         unsafe {
             let _ = ShowWindow(hwnd(own), SW_HIDE);
         }
+    }
+}
+
+fn hide(app: &AppHandle) {
+    BY_ITSELF.store(false, Ordering::SeqCst);
+    close_inside(app);
+    hide_floating();
+    // on a PC where it doesn't come up by itself, nothing is listened for while it is away
+    if !ARMED.load(Ordering::SeqCst) {
+        stop_listening();
     }
 }
 
@@ -381,18 +433,36 @@ pub fn show_on_request(app: &AppHandle) {
     std::thread::spawn(move || show(&app, false));
 }
 
+/// orbis.exe --keyboard: Orbis to the front, with the keyboard in it.
+pub fn show_in_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+    BY_ITSELF.store(false, Ordering::SeqCst);
+    start_listening();
+    show_inside(app, "main");
+}
+
 #[tauri::command]
 pub fn keyboard_toggle(app: AppHandle) {
     if is_open() {
-        hide();
+        hide(&app);
     } else {
         show_on_request(&app);
     }
 }
 
 #[tauri::command]
-pub fn keyboard_hide() {
-    hide();
+pub fn keyboard_hide(app: AppHandle) {
+    hide(&app);
+}
+
+/// A page just loaded: whether the keyboard should be showing in it.
+#[tauri::command]
+pub fn keyboard_here(window: tauri::WebviewWindow) -> bool {
+    INSIDE.lock().unwrap().as_deref() == Some(window.label())
 }
 
 /// Its grip was dragged (real pixels).
@@ -412,7 +482,7 @@ pub fn keyboard_move(dx: i32, dy: i32) {
 }
 
 // ---------- typing ----------
-/// The app being typed into is at the front: if this window somehow took the front (a browser engine can), it goes
+/// The app being typed into is at the front: if the floating window somehow took the front (a browser engine can), it goes
 /// back; if you moved to another app, that app is the one typed into now.
 fn aim() {
     let (fg, own, target) = (unsafe { GetForegroundWindow() }.0 as isize, OWN.load(Ordering::SeqCst), TARGET.load(Ordering::SeqCst));
