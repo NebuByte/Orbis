@@ -1219,6 +1219,8 @@ struct Status {
     theme: String,
     autostart: bool,
     saver_active: bool,
+    /// the screen saver ends in Windows' lock (a screen that opens during it asks, having missed the news)
+    saver_lock: bool,
     settings: Settings,
     sem: sem::SemStatus,
 }
@@ -1238,6 +1240,7 @@ fn status(s: State<Shared>, a: State<apps::Apps>, st: State<RwLock<Settings>>, e
         theme: set.theme.clone(),
         autostart: autostart_on(),
         saver_active: sv.active.load(Ordering::SeqCst),
+        saver_lock: sv.lock.load(Ordering::SeqCst),
         sem: e.status(now()),
         settings: set,
     }

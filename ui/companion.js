@@ -41,6 +41,7 @@ async function loadStatus() {
     settings = st.settings; applyTheme(st.settings.theme);
     counts = { items: st.items, apps: st.apps, docs: st.sem && st.settings.semantic ? st.sem.files : 0 };
     setSaver(!!st.saver_active);
+    document.body.classList.toggle('olock', !!(st.saver_active && st.saver_lock));   // opened during it: the lock line too
   } catch { /* the main view is still starting */ }
   renderNewsCard();
 }
