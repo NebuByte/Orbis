@@ -194,6 +194,13 @@ body.saver #viz{display:block;position:absolute;inset:0;width:100%;height:100%}
 body.saver .sday{display:block;position:absolute;left:6vw;top:50%;transform:translateY(-50%);width:min(30vw,440px);z-index:1}
 body.saver .slock{position:absolute;bottom:6vh;left:0;right:0;text-align:center}
 @media (orientation:portrait){body.saver .sday{left:8vw;right:8vw;top:auto;bottom:8vh;transform:none;width:auto}}
+/* two or more other screens share it out: the biggest your day, the next the music, any more a clock */
+body.saver[data-role=focus] #viz,body.saver[data-role=clock] #viz,body.saver[data-role=clock] .sday,body.saver[data-role=status] .sday{display:none}
+body.saver[data-role=focus] .sday{left:50%;right:auto;top:50%;bottom:auto;transform:translate(-50%,-50%);width:min(84vw,560px);zoom:1.25}
+body.saver[data-role=clock] .sclock,body.saver[data-role=status].vidle .sclock{display:flex}
+body.saver[data-role=clock] .sdate,body.saver[data-role=status].vidle .sdate{display:block}
+body.saver[data-role=clock] .shealth{display:flex}
+body.saver[data-role=status].vidle #viz{display:none}
 .sday h2{font:700 11px var(--f-hd);letter-spacing:.34em;color:var(--acc);margin:0 0 6px}
 .sday .ddate{font:300 min(3.2vw,34px)/1.15 "Bahnschrift Light",Bahnschrift,var(--f-hd);color:var(--lit);margin:0 0 26px;letter-spacing:.02em}
 .sday .dblk{margin:0 0 24px}

@@ -451,8 +451,14 @@ function setSaver(on) {
   document.body.classList.toggle('saver', on); $('csaver').hidden = !(on || role === 'clock');
   tickClock(); tickStats();
   clearInterval(dayTimer);
-  if (on) { renderDay(); dayTimer = setInterval(renderDay, 10000); vizLast = 0; requestAnimationFrame(drawViz); }
+  if (on) { renderDay(); dayTimer = setInterval(renderDay, 10000); vizLast = 0; vizKick(); }
 }
+// With two or more other screens the screen saver is shared out, as their panels are: the biggest shows your day,
+// the next the music (full width, with a big clock while nothing plays), any more a clock and the PC's health.
+// One other screen keeps both. A screen without the visualizer doesn't draw it.
+const vizHere = () => role === 'all' || role === 'status';
+let vizOn = false;
+function vizKick() { if (saverOn && vizHere() && !vizOn) { vizOn = true; vizLast = 0; requestAnimationFrame(drawViz); } }
 
 // ---------------------------------------------------------------- your day (the screen saver, one side)
 // the date, what changed on the PC today and the headlines, turning every 20 s; this PC's own sections
@@ -490,10 +496,9 @@ function fitText(g, s, w) {
   while (lo < hi) { const m = (lo + hi + 1) >> 1; if (g.measureText(s.slice(0, m) + '…').width <= w) lo = m; else hi = m - 1; }
   return s.slice(0, lo) + '…';
 }
-function drawLine(g, W, H, now, quiet) {
-  if (now - trackAt > 3000) { trackAt = now; invoke('now_playing').then(r => { track = r; }).catch(() => { track = null; }); }
-  const portrait = H > W, x0 = portrait ? W * .08 : W * .4, x1 = portrait ? W * .92 : W * .95;
-  const cy = portrait ? H * .3 : H * .5, A = portrait ? H * .1 : H * .14, n = 64, tt = now / 1000;
+function drawLine(g, W, H, now, quiet, wide) {
+  const portrait = H > W, x0 = portrait || wide ? W * .08 : W * .4, x1 = portrait || wide ? W * .92 : W * .95;
+  const cy = portrait ? H * .3 : H * .5, A = portrait ? H * .1 : wide ? H * .2 : H * .14, n = 64, tt = now / 1000;
   const acc = skyRgb(sky.acc), lit = skyRgb(sky.lit);
   const pts = [];
   for (let i = 0; i <= n; i++) {
@@ -510,25 +515,34 @@ function drawLine(g, W, H, now, quiet) {
   fade.addColorStop(0, `rgba(${acc},0)`); fade.addColorStop(.25, `rgba(${acc},.9)`); fade.addColorStop(.75, `rgba(${acc},.9)`); fade.addColorStop(1, `rgba(${acc},0)`);
   g.strokeStyle = fade; g.lineWidth = 1.5; g.shadowColor = `rgba(${acc},.6)`; g.shadowBlur = 6;
   g.stroke(); g.shadowBlur = 0;
-  // the track, one quiet line: title - artist (dimmer while paused)
-  if (track && track.title) {
-    const s = track.artist ? `${track.title} — ${track.artist}` : track.title;
-    g.textAlign = 'center'; g.textBaseline = 'top';
-    g.font = `300 ${Math.round(Math.min(20, H * .02))}px "Bahnschrift Light", Bahnschrift, "Segoe UI", sans-serif`;
-    g.fillStyle = `rgba(${lit},${track.playing ? .85 : .4})`;
-    g.fillText(fitText(g, s, (x1 - x0) * .8), (x0 + x1) / 2, cy + A + 28);
-  }
+  drawTrack(g, (x0 + x1) / 2, cy + A + 28, (x1 - x0) * .8, H, wide);
+}
+// the track, one quiet line: title - artist (dimmer while paused)
+function drawTrack(g, x, y, maxW, H, big) {
+  if (!track || !track.title) return;
+  const s = track.artist ? `${track.title} — ${track.artist}` : track.title;
+  g.textAlign = 'center'; g.textBaseline = 'top';
+  g.font = `300 ${Math.round(Math.min(big ? 30 : 20, H * (big ? .028 : .02)))}px "Bahnschrift Light", Bahnschrift, "Segoe UI", sans-serif`;
+  g.fillStyle = `rgba(${skyRgb(sky.lit)},${track.playing ? .85 : .4})`;
+  g.fillText(fitText(g, s, maxW), x, y);
 }
 function drawViz(now) {
-  if (!saverOn) return;
+  if (!saverOn || !vizHere()) { vizOn = false; return; }
   requestAnimationFrame(drawViz);
+  if (now - trackAt > 3000) { trackAt = now; invoke('now_playing').then(r => { track = r; }).catch(() => { track = null; }); }
+  // the music screen: a big clock instead, while nothing plays
+  const wide = role === 'status', idle = wide && !(track && track.title && track.playing);
+  if (document.body.classList.contains('vidle') !== idle) document.body.classList.toggle('vidle', idle);
   const cv = $('viz'), W = innerWidth, H = innerHeight, dpr = Math.min(2, devicePixelRatio || 1);
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
   const quiet = vizStep(now), tt = now / 1000;
-  if (settings.viz === 'line') { drawLine(g, W, H, now, quiet); return; }
-  const portrait = H > W, cx = portrait ? W / 2 : W * .67, cy = portrait ? H * .34 : H / 2;
-  drawRing(g, cx, cy, Math.min(portrait ? W * .22 : W * .13, H * (portrait ? .16 : .19)), tt, quiet);
+  if (idle) return;
+  if (settings.viz === 'line') { drawLine(g, W, H, now, quiet, wide); return; }
+  const portrait = H > W, cx = portrait || wide ? W / 2 : W * .67, cy = portrait ? H * .34 : wide ? H * .45 : H / 2;
+  const R = wide && !portrait ? Math.min(W * .2, H * .26) : Math.min(portrait ? W * .22 : W * .13, H * (portrait ? .16 : .19));
+  drawRing(g, cx, cy, R, tt, quiet);
+  if (wide) drawTrack(g, cx, cy + R * 1.55, W * .7, H, true);
 }
 // the bands' levels follow what was heard: rising fast, falling slowly. Returns whether it is quiet.
 function vizStep(now) {
@@ -586,6 +600,7 @@ function setRole(r) {
   $('csaver').hidden = !(saverOn || role === 'clock');
   $('cnote').textContent = { all: 'OTHER SCREEN', focus: 'PREVIEW · TODAY', status: 'HEALTH · NEWS', clock: '' }[role];
   tickClock(); tickStats();
+  if (typeof vizKick === 'function') vizKick();   // screens came or went during the screen saver
 }
 setRole(role);
 window.__TAURI__.webviewWindow.getCurrentWebviewWindow().listen('companion-role', e => setRole(e.payload));
