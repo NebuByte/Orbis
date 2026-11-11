@@ -611,6 +611,21 @@ body.tbfit .dock .tbi img,body.tbfit .dock .tbi svg{width:min(28px,calc(var(--tb
 body.tbfit .dock .tbi:hover img,body.tbfit .dock .tbi:hover svg{transform:translateY(-2px) scale(1.06)}
 body.tbfit .dock .tbline{bottom:1px}
 body.tbfit .dock .tbf{height:calc(var(--tbh) - 11px)}
+/* the strip under the fitted bar is Orbis's own band, not the map showing through: dark glass across the screen,
+   a lit edge along its top that fades at both ends, and a faint fine-line texture. What used to sit low on the
+   screen moves up above it; the key hints (also under F1) step aside. */
+body.tbfit::after{content:"";position:fixed;left:0;right:0;bottom:0;height:var(--tbh);z-index:5;pointer-events:none;
+  background:
+    linear-gradient(90deg,transparent 2%,color-mix(in srgb,var(--acc) 60%,transparent) 30%,color-mix(in srgb,var(--lit) 55%,transparent) 50%,color-mix(in srgb,var(--acc) 60%,transparent) 70%,transparent 98%) top/100% 1px no-repeat,
+    linear-gradient(180deg,color-mix(in srgb,var(--acc) 10%,transparent),transparent 40%),
+    repeating-linear-gradient(90deg,color-mix(in srgb,var(--acc) 6%,transparent) 0 1px,transparent 1px 7px),
+    linear-gradient(180deg,color-mix(in srgb,var(--bg2) 34%,var(--bg)),var(--bg));
+  box-shadow:0 -14px 34px color-mix(in srgb,var(--bg) 75%,transparent)}
+body.tbfit .keys{display:none}
+body.tbfit .search{bottom:calc(var(--tbh) + 14px)}
+body.tbfit .results{bottom:calc(var(--tbh) + 64px);max-height:calc(100% - var(--tbh) - 144px)}
+body.tbfit .toast{bottom:calc(var(--tbh) + 16px)}
+body.tbfit .lva{bottom:calc(var(--tbh) + 12px)}
 .dock .tbi{position:relative;flex:none;width:44px;height:44px;display:grid;place-items:center;padding:0;border:0;border-radius:10px;background:transparent;cursor:pointer}
 .dock .tbi img{width:30px;height:30px;object-fit:contain;transition:transform .18s ease,filter .18s ease;filter:drop-shadow(0 3px 5px rgba(0,0,0,.45))}
 .dock .tbi:hover,.dock .tbi.front{background:transparent}
