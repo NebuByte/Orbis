@@ -45,8 +45,10 @@ struct Bar {
 
 static BARS: Mutex<Option<HashMap<String, Bar>>> = Mutex::new(None);
 static ON: AtomicBool = AtomicBool::new(false);
-/// Orbis's own windows that never count as covering a bar (the main window, the other screens' views, the bars)
+/// Orbis's own full-screen views (the main window, the other screens'): a window behind one of them covers nothing
 static OURS: Mutex<Option<HashSet<isize>>> = Mutex::new(None);
+/// the bars themselves and the keyboard, which are never in the way
+static SKIP: Mutex<Option<HashSet<isize>>> = Mutex::new(None);
 static WATCHER: OnceLock<()> = OnceLock::new();
 
 fn hwnd(v: isize) -> HWND {
@@ -135,13 +137,9 @@ pub fn sync(app: &AppHandle) {
         }
     }
     // Orbis's own windows, which never count as covering a bar (Orbis Explorer's do: they are windows like any other)
-    let ours: HashSet<isize> = app
-        .webview_windows()
-        .into_iter()
-        .filter(|(l, _)| l == "main" || l == "keyboard" || l.starts_with(PREFIX) || l.starts_with(crate::companion::PREFIX))
-        .filter_map(|(_, w)| w.hwnd().ok().map(|h| h.0 as isize))
-        .collect();
-    *OURS.lock().unwrap() = Some(ours);
+    let handles = |f: &dyn Fn(&str) -> bool| -> HashSet<isize> { app.webview_windows().into_iter().filter(|(l, _)| f(l)).filter_map(|(_, w)| w.hwnd().ok().map(|h| h.0 as isize)).collect() };
+    *OURS.lock().unwrap() = Some(handles(&|l| l == "main" || l.starts_with(crate::companion::PREFIX)));
+    *SKIP.lock().unwrap() = Some(handles(&|l| l == "keyboard" || l.starts_with(PREFIX)));
     windows_taskbar(want);
     if ON.swap(want, Ordering::SeqCst) != want {
         let _ = app.emit("bars-on", want);
@@ -202,20 +200,23 @@ extern "system" {
 }
 const DWMWA_CLOAKED: u32 = 14;
 
-/// The windows that can cover a bar: real windows of other programs (and Orbis Explorer's), shown, not minimised,
-/// not hidden by Windows (another virtual desktop, a suspended app), not tool windows or the desktop.
-fn covering_rects() -> Vec<RECT> {
+/// The windows that can be in a bar's way, front to back: real windows (Orbis Explorer's too) and Orbis's own
+/// full-screen views (marked), shown, not minimised, not hidden by Windows (another virtual desktop, a suspended
+/// app), not tool windows or the desktop.
+fn windows_front_to_back() -> Vec<(RECT, bool)> {
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
-        let out = &mut *(l.0 as *mut (Vec<RECT>, HashSet<isize>));
-        if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || out.1.contains(&(h.0 as isize)) {
+        let out = &mut *(l.0 as *mut (Vec<(RECT, bool)>, HashSet<isize>, HashSet<isize>));
+        let id = h.0 as isize;
+        if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || out.2.contains(&id) {
             return true.into();
         }
+        let ours = out.1.contains(&id);
         let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
-        if ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0 {
+        if !ours && ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0 {
             return true.into();
         }
         let mut cloaked: u32 = 0;
-        if DwmGetWindowAttribute(h.0 as isize, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, 4) == 0 && cloaked != 0 {
+        if DwmGetWindowAttribute(id, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, 4) == 0 && cloaked != 0 {
             return true.into();
         }
         let mut class = [0u16; 64];
@@ -224,19 +225,25 @@ fn covering_rects() -> Vec<RECT> {
         if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Windows.UI.Core.CoreWindow" | "XamlExplorerHostIslandWindow" | "TopLevelWindowForOverflowXamlIsland") {
             return true.into();
         }
-        // (Orbis's own views are skipped above, by handle; Orbis Explorer's windows count like any other)
         let mut r = RECT::default();
         if GetWindowRect(h, &mut r).is_ok() && r.right - r.left > 40 && r.bottom - r.top > 40 {
-            out.0.push(r);
+            out.0.push((r, ours));
         }
         true.into()
     }
     let ours = OURS.lock().unwrap().clone().unwrap_or_default();
-    let mut acc: (Vec<RECT>, HashSet<isize>) = (Vec::new(), ours);
+    let skip = SKIP.lock().unwrap().clone().unwrap_or_default();
+    let mut acc: (Vec<(RECT, bool)>, HashSet<isize>, HashSet<isize>) = (Vec::new(), ours, skip);
     unsafe {
-        let _ = EnumWindows(Some(each), LPARAM(&mut acc as *mut _ as isize));
+        let _ = EnumWindows(Some(each), LPARAM(&mut acc as *mut _ as isize));   // front to back
     }
     acc.0
+}
+
+/// Something covers the strip: the frontmost window over it is another program's (or Orbis Explorer's), not one
+/// of Orbis's own full-screen views.
+fn covered(wins: &[(RECT, bool)], strip: &RECT) -> bool {
+    wins.iter().find(|(r, _)| overlaps(r, strip, 6)).is_some_and(|(_, ours)| !ours)
 }
 
 fn overlaps(a: &RECT, b: &RECT, min_h: i32) -> bool {
@@ -254,7 +261,7 @@ fn watch(app: AppHandle) {
             continue;
         }
         tick = tick.wrapping_add(1);
-        let rects = covering_rects();
+        let wins = windows_front_to_back();
         let mut cur = POINT::default();
         unsafe {
             let _ = GetCursorPos(&mut cur);
@@ -266,7 +273,7 @@ fn watch(app: AppHandle) {
             for (label, b) in map.iter_mut() {
                 let full = (BAR * b.scale).round() as i32;
                 let strip = RECT { left: b.mon.left, top: b.mon.bottom - full, right: b.mon.right, bottom: b.mon.bottom };
-                let covered = rects.iter().any(|r| overlaps(r, &strip, 6));
+                let covered = covered(&wins, &strip);
                 let on_screen = cur.x >= b.mon.left && cur.x < b.mon.right;
                 let at_edge = on_screen && cur.y >= b.mon.bottom - 3 && cur.y <= b.mon.bottom;
                 let over = b.shown && on_screen && cur.y >= b.mon.bottom - bar_h(b) && cur.y <= b.mon.bottom;
