@@ -52,6 +52,8 @@ struct Bar {
     since: Instant,
     /// a full-screen window covers it: no line either, the window is hidden
     full: bool,
+    /// no buttons on it (a screen with no windows): the window stays hidden
+    empty: bool,
     tall: bool,
     /// the last moment something wanted it up (the mouse at the edge or over it, a menu open)
     needed: Instant,
@@ -64,6 +66,9 @@ static OURS: Mutex<Option<HashSet<isize>>> = Mutex::new(None);
 /// the bars themselves and the keyboard, which are never in the way
 static SKIP: Mutex<Option<HashSet<isize>>> = Mutex::new(None);
 static WATCHER: OnceLock<()> = OnceLock::new();
+/// one sync at a time: two at once would both make a screen's window (two bars of one name, one of them stranded)
+static SYNCING: Mutex<()> = Mutex::new(());
+static AGAIN: AtomicBool = AtomicBool::new(false);
 
 fn hwnd(v: isize) -> HWND {
     HWND(v as *mut _)
@@ -127,8 +132,9 @@ pub fn bar_width(window: tauri::WebviewWindow, w: f64) {
     let label = window.label().to_string();
     let mut bars = BARS.lock().unwrap();
     let Some(b) = bars.as_mut().and_then(|m| m.get_mut(&label)) else { return };
+    b.empty = w <= 0.0;
     let w = px(w.max(80.0), b).min(b.mon.right - b.mon.left);
-    if w != b.width {
+    if w != b.width && !b.empty {
         b.width = w;
         place(b);
     }
@@ -158,6 +164,19 @@ fn place(b: &Bar) {
 /// Bring the bars to where they should be: one per screen while Orbis is full screen (and not the screen saver),
 /// none otherwise. Cheap when nothing changed; runs with the other screens' views.
 pub fn sync(app: &AppHandle) {
+    let Ok(_one) = SYNCING.try_lock() else {
+        AGAIN.store(true, Ordering::SeqCst); // the one running goes round again when it's done
+        return;
+    };
+    loop {
+        sync_once(app);
+        if !AGAIN.swap(false, Ordering::SeqCst) {
+            break;
+        }
+    }
+}
+
+fn sync_once(app: &AppHandle) {
     let want = crate::companion::main_up(app) && !crate::companion::saver_on(app);
     let monitors = if want { app.available_monitors().unwrap_or_default() } else { Vec::new() };
     let main_mon = app.get_webview_window("main").and_then(|w| w.current_monitor().ok().flatten()).map(|m| (m.position().x, m.position().y));
@@ -173,7 +192,7 @@ pub fn sync(app: &AppHandle) {
         }
         let scale = m.scale_factor();
         let width = BARS.lock().unwrap().as_ref().and_then(|m| m.get(&label).map(|b| b.width)).unwrap_or((START_W * scale).round() as i32);
-        let mut b = Bar { hwnd: 0, mon, scale, width, shown: true, since: Instant::now(), full: false, tall: false, needed: Instant::now() };
+        let mut b = Bar { hwnd: 0, mon, scale, width, shown: true, since: Instant::now(), full: false, empty: false, tall: false, needed: Instant::now() };
         let Some(h) = window(app, &label, &want_rect(&b), scale) else { continue };
         b.hwnd = h;
         place(&b);
@@ -342,8 +361,8 @@ fn watch(app: AppHandle) {
                 let on_screen = cur.x >= b.mon.left && cur.x < b.mon.right;
                 let at_edge = on_screen && cur.y >= b.mon.bottom - 3 && cur.y <= b.mon.bottom;
                 // over the bar, or over the line it left
-                let over = !b.full && inside(&cur, &want_rect(b));
-                if !b.full && (at_edge || over || b.tall) {
+                let over = !b.full && !b.empty && inside(&cur, &want_rect(b));
+                if !b.full && !b.empty && (at_edge || over || b.tall) {
                     b.needed = Instant::now();
                 }
                 let up = !covered || (!b.full && b.needed.elapsed() < GRACE);
@@ -351,7 +370,7 @@ fn watch(app: AppHandle) {
                     b.shown = up;
                     b.since = Instant::now();
                     changes.push((label.clone(), up));
-                    if up {
+                    if up && !b.empty {
                         unsafe {
                             let _ = ShowWindow(hwnd(b.hwnd), SW_SHOWNOACTIVATE);
                         }
@@ -360,7 +379,7 @@ fn watch(app: AppHandle) {
                     continue;
                 }
                 // slid away under a full-screen window, it goes out of sight once the slide is over
-                let visible = b.shown || !b.full || b.since.elapsed() < SLIDE;
+                let visible = !b.empty && (b.shown || !b.full || b.since.elapsed() < SLIDE);
                 let is_visible = unsafe { IsWindowVisible(hwnd(b.hwnd)) }.as_bool();
                 let mut r = RECT::default();
                 if visible != is_visible {
