@@ -1045,8 +1045,9 @@ function renderDock() {
   const bars = {};
   // this screen's bar is a window of its own (on top of everything): it gets this screen's buttons too
   const ownBar = tbGeo.has('bar-main');
-  // (with the bars on, this page's own bar stays out of sight from the start, before its window has checked in)
-  document.body.classList.toggle('barwin', ownBar || barsUp);
+  // (with the bars on, or on their way in full screen, this page's own bar stays out of sight)
+  let soon = false; try { soon = kiosk && !saverOn && Date.now() < barsDue; } catch { /* still starting */ }
+  document.body.classList.toggle('barwin', ownBar || barsUp || soon);
   if (ownBar) bars['bar-main'] = { html: html(g), items: Object.fromEntries([...g.tools, ...g.items, ...g.folders].map(it => [it.key, tbPack(it)])) };
   for (const [label, ws] of far) {
     const fg = tbGroup(ws, false, label + '|'), all = [...fg.tools, ...fg.items, ...fg.folders];
@@ -1069,6 +1070,9 @@ function renderDock() {
 // works out both and sends the other screen its buttons; that page shows them and sends its clicks back here.
 const tbGeo = new Map();                        // the other screens' views: label -> {x, y, w, h}
 let tbSent = '', tbRT = 0, barsUp = false;
+// in full screen the bars' own windows are on their way for a few seconds: this page's bar waits for them
+let barsDue = Date.now() + 8000;
+setTimeout(() => renderDock(), 8100);
 function tbViews() {
   try { if (!kiosk || saverOn) return []; } catch { return []; }
   // the taskbar's own windows (one per screen): this screen's is bar-main, the others are views like the
@@ -1361,7 +1365,9 @@ $('wclose').onclick = () => invoke('win_hide');
 listen('prefs-changed', () => refreshStatus());
 listen('toast', e => toast(String(e.payload)));
 async function toggleKiosk() {
-  kiosk = await invoke('set_kiosk', { on: !kiosk }); renderWin();
+  kiosk = await invoke('set_kiosk', { on: !kiosk });
+  if (kiosk) { barsDue = Date.now() + 8000; setTimeout(() => renderDock(), 8100); }
+  renderWin();
   // full screen with more screens connected: the first time with these screens, ask which ones to use
   if (kiosk) { try { const s = await invoke('screens'); if (s.list.length > 1 && !s.chosen) openScreens(false, s); } catch { /* one screen */ } }
 }

@@ -626,11 +626,13 @@ listen('apps-changed', () => loadApps());
 const myLabel = window.__TAURI__.webviewWindow.getCurrentWebviewWindow().label;
 document.body.insertAdjacentHTML('beforeend', '<nav class="dock" id="dock" aria-label="Taskbar"></nav><div class="tbpop" id="tbpop" hidden></div><div class="tbmenu" id="tbmenu" role="menu" hidden></div>');
 let half = { items: {} }, geoT = 0, popFor = null, popT = 0, hideT = 0;
-let barsOn = false;   // the taskbar has windows of its own: this page shows no bar
+let barsOn = false, barsHeard = false;   // the taskbar has windows of its own: this page shows no bar
 const sendGeo = () => window.__TAURI__.event.emit('bar-geo', barsOn ? { label: myLabel, gone: true } : { label: myLabel, x: screenX, y: screenY, w: innerWidth, h: innerHeight }).catch(() => {});
 const setBarsOn = on => { barsOn = !!on; document.body.classList.toggle('barson', barsOn); if (barsOn) { $('dock').innerHTML = ''; document.body.classList.remove('barhalf'); $('tbpop').hidden = true; $('tbmenu').hidden = true; } sendGeo(); };
-listen('bars-on', e => setBarsOn(e.payload));
-invoke('bars_on').then(setBarsOn).catch(() => {});
+listen('bars-on', e => { barsHeard = true; setBarsOn(e.payload); });
+// at the start they are usually on their way: no bar of this page's own unless they still aren't up after a while
+setBarsOn(true);
+invoke('bars_on').then(on => { if (!on) setTimeout(() => { if (!barsHeard) invoke('bars_on').then(setBarsOn).catch(() => {}); }, 8000); }).catch(() => {});
 const barDo = a => window.__TAURI__.event.emit('bar-do', a).catch(() => {});
 listen('bar-ask', sendGeo);
 addEventListener('resize', () => { clearTimeout(geoT); geoT = setTimeout(sendGeo, 300); });
