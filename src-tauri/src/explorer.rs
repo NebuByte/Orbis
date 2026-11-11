@@ -84,12 +84,20 @@ fn fill(w: &WebviewWindow) {
     let (Ok(Some(m)), Some(h)) = (w.current_monitor(), win_of(w)) else { return };
     let (p, s) = (*m.position(), *m.size());
     let mut r = windows::Win32::Foundation::RECT::default();
+    let mut c = windows::Win32::Foundation::RECT::default();
+    let mut tl = POINT::default();
     unsafe {
         let _ = GetWindowRect(h, &mut r);
+        let _ = GetClientRect(h, &mut c);
+        let _ = windows::Win32::Graphics::Gdi::ClientToScreen(h, &mut tl);
     }
     FILLED.lock().unwrap().get_or_insert_with(HashMap::new).entry(h.0 as isize).or_insert((r.left, r.top, r.right - r.left, r.bottom - r.top));
+    // the page is the window's client area; the window around it has invisible edges (to resize it by, and its
+    // shadow): those go past the screen's edges, so the page itself covers the screen exactly
+    let (l, t) = ((tl.x - r.left).clamp(0, 32), (tl.y - r.top).clamp(0, 32));
+    let (rr, b) = ((r.right - (tl.x + c.right)).clamp(0, 32), (r.bottom - (tl.y + c.bottom)).clamp(0, 32));
     unsafe {
-        let _ = SetWindowPos(h, None, p.x, p.y, s.width as i32, s.height as i32, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        let _ = SetWindowPos(h, None, p.x - l, p.y - t, s.width as i32 + l + rr, s.height as i32 + t + b, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
     }
 }
 /// Back where it was before it filled its screen (false: it wasn't filling it).
