@@ -594,13 +594,13 @@ body.olock .sv-lock{display:block}
 body.saver .tmpanel,body.saver .tmring{display:none!important}
 
 /* the taskbar: the icons float on their own above a glass base - no panel around them, no box around an icon.
-   The base is painted as the bar's own background (a scrolling bar keeps it still): a soft glow, the glass slab and
-   its lit top edge, fading out at both ends. */
+   The base is painted as the bar's own background (a scrolling bar keeps it still): a faint glow, a thin see-through
+   slab and its soft lit top edge, fading out at both ends. */
 .dock{left:50%;top:auto;bottom:10px;width:auto;max-width:calc(100% - 520px);transform:translateX(-50%);display:flex;align-items:center;gap:4px;padding:8px 22px 15px;border-radius:0;
   background:
-    linear-gradient(90deg,transparent,color-mix(in srgb,var(--acc) 75%,transparent) 18%,color-mix(in srgb,var(--lit) 80%,transparent) 50%,color-mix(in srgb,var(--acc) 75%,transparent) 82%,transparent) left bottom 9px/100% 1px no-repeat,
-    linear-gradient(90deg,transparent,color-mix(in srgb,var(--acc) 18%,var(--bg2)) 14%,color-mix(in srgb,var(--acc) 18%,var(--bg2)) 86%,transparent) left bottom 2px/100% 8px no-repeat,
-    radial-gradient(55% 100% at 50% 100%,color-mix(in srgb,var(--acc) 34%,transparent),transparent 75%) left bottom/100% 32px no-repeat;
+    linear-gradient(90deg,transparent,color-mix(in srgb,var(--acc) 38%,transparent) 22%,color-mix(in srgb,var(--lit) 42%,transparent) 50%,color-mix(in srgb,var(--acc) 38%,transparent) 78%,transparent) left bottom 7px/100% 1px no-repeat,
+    linear-gradient(90deg,transparent,color-mix(in srgb,var(--acc) 12%,transparent) 18%,color-mix(in srgb,var(--acc) 12%,transparent) 82%,transparent) left bottom 3px/100% 4px no-repeat,
+    radial-gradient(55% 100% at 50% 100%,color-mix(in srgb,var(--acc) 14%,transparent),transparent 75%) left bottom/100% 26px no-repeat;
   z-index:6;overflow-x:auto;scrollbar-width:none}
 .dock:empty{display:none}
 /* at the bottom of a screen the bar fits the strip Windows keeps for its taskbar (--tbh, from the screen's own
