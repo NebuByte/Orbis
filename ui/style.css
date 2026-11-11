@@ -599,8 +599,8 @@ body.saver .tmpanel,body.saver .tmring{display:none!important}
 .dock{left:50%;top:auto;bottom:10px;width:auto;max-width:calc(100% - 520px);transform:translateX(-50%);display:flex;align-items:center;gap:4px;padding:8px 22px 15px;border-radius:0;
   background:
     linear-gradient(90deg,transparent,color-mix(in srgb,var(--acc) 75%,transparent) 18%,color-mix(in srgb,var(--lit) 80%,transparent) 50%,color-mix(in srgb,var(--acc) 75%,transparent) 82%,transparent) left bottom 9px/100% 1px no-repeat,
-    linear-gradient(90deg,transparent,color-mix(in srgb,var(--bg2) 70%,transparent) 14%,color-mix(in srgb,var(--bg2) 70%,transparent) 86%,transparent) left bottom 3px/100% 6px no-repeat,
-    radial-gradient(50% 100% at 50% 100%,color-mix(in srgb,var(--acc) 26%,transparent),transparent 72%) left bottom/100% 26px no-repeat;
+    linear-gradient(90deg,transparent,color-mix(in srgb,var(--acc) 18%,var(--bg2)) 14%,color-mix(in srgb,var(--acc) 18%,var(--bg2)) 86%,transparent) left bottom 2px/100% 8px no-repeat,
+    radial-gradient(55% 100% at 50% 100%,color-mix(in srgb,var(--acc) 34%,transparent),transparent 75%) left bottom/100% 32px no-repeat;
   z-index:6;overflow-x:auto;scrollbar-width:none}
 .dock:empty{display:none}
 .dock .tbi{position:relative;flex:none;width:44px;height:44px;display:grid;place-items:center;padding:0;border:0;border-radius:10px;background:transparent;cursor:pointer}
