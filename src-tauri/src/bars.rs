@@ -289,7 +289,13 @@ fn watch(app: AppHandle) {
                     let mut r = RECT::default();
                     let h = bar_h(b);
                     let want = RECT { left: b.mon.left, top: b.mon.bottom - h, right: b.mon.right, bottom: b.mon.bottom };
-                    if unsafe { GetWindowRect(hwnd(b.hwnd), &mut r) }.is_ok() && r != want {
+                    if !unsafe { IsWindowVisible(hwnd(b.hwnd)) }.as_bool() {
+                        // a new window's page, once ready, can hide it again: up means visible
+                        unsafe {
+                            let _ = ShowWindow(hwnd(b.hwnd), SW_SHOWNOACTIVATE);
+                        }
+                        place(b);
+                    } else if unsafe { GetWindowRect(hwnd(b.hwnd), &mut r) }.is_ok() && r != want {
                         place(b);
                     } else if tick % 16 == 0 {
                         // another always-on-top window may have come in front of it
