@@ -19,12 +19,14 @@ invoke('status').then(st => applyTheme(st.settings.theme)).catch(() => {});
 listen('orbis-theme', e => applyTheme(e.payload));
 
 // this bar's screen, in real pixels: the main page puts the windows on that screen here
-let geo = null;
+let geo = null, slides = 0;
 const sendGeo = async () => {
   if (!geo) {
+    const seen = slides;
     try { geo = await invoke('bar_info'); } catch { geo = null; }
     if (!geo) { setTimeout(sendGeo, 300); return; }     // the bar isn't registered yet: again shortly
-    document.body.classList.toggle('slid', !geo.up);
+    // up or slid away as it was when asked - unless word of a slide came in meanwhile (that one is newer)
+    if (seen === slides) document.body.classList.toggle('slid', !geo.up);
   }
   window.__TAURI__.event.emit('bar-geo', { label: myLabel, x: geo.x, y: geo.y, w: geo.w, h: geo.h, screen: true }).catch(() => {});
 };
@@ -34,7 +36,7 @@ const barDo = a => window.__TAURI__.event.emit('bar-do', a).catch(() => {});
 
 // sliding away (something covers this screen's foot) and back
 listen('bar-slide', e => {
-  const up = !!e.payload;
+  const up = !!e.payload; slides++;
   document.body.classList.toggle('slid', !up);
   if (!up) { $('tbpop').hidden = true; $('tbmenu').hidden = true; popFor = null; tall(false); }
 });

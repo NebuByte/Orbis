@@ -407,6 +407,13 @@ fn watch(app: AppHandle) {
             let _ = app.emit_to(label.as_str(), "bar-slide", up);
         }
         if tick % 25 == 0 {
+            // now and then each page hears it again: one that missed the news (still loading, say) catches up
+            let now: Vec<(String, bool)> = BARS.lock().unwrap().as_ref().map(|m| m.iter().map(|(l, b)| (l.clone(), b.shown)).collect()).unwrap_or_default();
+            for (label, up) in now {
+                let _ = app.emit_to(label.as_str(), "bar-slide", up);
+            }
+        }
+        if tick % 25 == 0 {
             windows_taskbar(true); // Explorer restarted brings its taskbar back: out of sight again
         }
     }
