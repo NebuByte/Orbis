@@ -1045,7 +1045,8 @@ function renderDock() {
   const bars = {};
   // this screen's bar is a window of its own (on top of everything): it gets this screen's buttons too
   const ownBar = tbGeo.has('bar-main');
-  document.body.classList.toggle('barwin', ownBar);
+  // (with the bars on, this page's own bar stays out of sight from the start, before its window has checked in)
+  document.body.classList.toggle('barwin', ownBar || barsUp);
   if (ownBar) bars['bar-main'] = { html: html(g), items: Object.fromEntries([...g.tools, ...g.items, ...g.folders].map(it => [it.key, tbPack(it)])) };
   for (const [label, ws] of far) {
     const fg = tbGroup(ws, false, label + '|'), all = [...fg.tools, ...fg.items, ...fg.folders];
@@ -1067,7 +1068,7 @@ function renderDock() {
 // screen has its own bar with the windows open on it (as Windows' taskbar does on every screen). This page
 // works out both and sends the other screen its buttons; that page shows them and sends its clicks back here.
 const tbGeo = new Map();                        // the other screens' views: label -> {x, y, w, h}
-let tbSent = '', tbRT = 0;
+let tbSent = '', tbRT = 0, barsUp = false;
 function tbViews() {
   try { if (!kiosk || saverOn) return []; } catch { return []; }
   // the taskbar's own windows (one per screen): this screen's is bar-main, the others are views like the
@@ -1090,7 +1091,8 @@ function tbSend(bars) {
 }
 listen('bar-geo', e => { const g = e.payload; if (!g || !g.label) return; g.gone ? tbGeo.delete(g.label) : tbGeo.set(g.label, g); renderDock(); });
 // the taskbar's windows went away (Orbis out of full screen): this page's own bar again
-listen('bars-on', e => { if (!e.payload) for (const k of [...tbGeo.keys()]) if (k.startsWith('bar-')) tbGeo.delete(k); tbSent = ''; tbAsk(); });
+listen('bars-on', e => { barsUp = !!e.payload; if (!e.payload) for (const k of [...tbGeo.keys()]) if (k.startsWith('bar-')) tbGeo.delete(k); tbSent = ''; renderDock(); tbAsk(); });
+invoke('bars_on').then(on => { if (!!on !== barsUp) { barsUp = !!on; renderDock(); } }).catch(() => {});
 listen('bar-do', e => {                                         // a click on the other screen's half
   const a = e.payload || {}, it = a.key ? tbFind(a.key) : null;
   if (a.act === 'click' && it) tbClick(it, { shiftKey: !!a.shift, button: a.button || 0 });

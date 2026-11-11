@@ -6,18 +6,23 @@
 <title>Orbis taskbar</title>
 <link rel="stylesheet" href="style.css">
 <style>
-  /* the bar's own window: transparent above the band (it grows upward while a menu is open) */
+  /* the bar's own window, as wide as its icons (it grows while a menu is open): the icons float on their glass base,
+     nothing else is painted */
   html,body{background:transparent!important;height:100%;overflow:hidden}
-  body{--tbh:56px}
-  body.slid .dock,body.slid::after{transform:translateY(110%)}
-  .dock,body::after{transition:transform .18s ease}
-  body.slide-in .dock,body.slide-in::after{animation:barIn .2s ease}
-  @keyframes barIn{from{transform:translateY(110%)}to{transform:none}}
-  @media (prefers-reduced-motion:reduce){.dock,body::after{transition:none}body.slide-in .dock,body.slide-in::after{animation:none}}
+  /* sliding away and back moves the bar straight down and up: 'translate' leaves the centring 'transform' alone */
+  .dock{translate:0 0;transition:translate .2s ease}
+  body.slid .dock{translate:0 calc(100% + 14px)}
+  /* slid away: a thin glowing line just above the screen's edge says the bar is there (touch it to bring it back) */
+  .hint{position:fixed;left:50%;bottom:3px;width:min(70%,520px);height:2px;border-radius:2px;transform:translateX(-50%);pointer-events:none;
+    background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--acc) 85%,transparent) 22%,var(--lit) 50%,color-mix(in srgb,var(--acc) 85%,transparent) 78%,transparent);
+    filter:drop-shadow(0 0 3px var(--acc));opacity:0;transition:opacity .12s ease}
+  body.slid .hint{opacity:.9;transition:opacity .3s ease .15s}
+  @media (prefers-reduced-motion:reduce){.dock,.hint,body.slid .hint{transition:none}}
 </style>
 </head>
-<body class="tbfit barpage">
+<body class="barpage">
 <nav class="dock" id="dock" aria-label="Taskbar"></nav>
+<i class="hint" aria-hidden="true"></i>
 <div class="tbpop" id="tbpop" hidden></div>
 <div class="tbmenu" id="tbmenu" role="menu" hidden></div>
 <script src="themes.js"></script>

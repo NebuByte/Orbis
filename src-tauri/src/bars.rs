@@ -1,8 +1,10 @@
 //! The taskbar as windows of its own. With Orbis full screen, every screen gets a bar at its foot: a thin window
 //! that stays on top of everything and never takes the focus. Windows' own taskbar is set to hide itself and kept
-//! out of sight meanwhile, so a maximized window fills the whole screen. A bar slides away while a window covers its
-//! spot (a maximized one, a full-screen video, a game) and comes back when the mouse touches the bottom edge of that
-//! screen, or once nothing covers it any more. With no window there it simply stays.
+//! out of sight meanwhile, so a maximized window fills the whole screen. The bar floats: its window is only as wide
+//! as its icons. It slides away while a window covers its spot, leaving a thin glowing line just above the screen's
+//! edge, and comes back when the mouse touches that line or the bottom edge, or once nothing covers it any more.
+//! With no window there it simply stays. A full-screen window (a video, a game) hides it entirely, line and all, as
+//! Windows does with its own taskbar.
 //!
 //! The bar's buttons come from the main page, the way the other screens' bars always have (bar.js): this module
 //! only places the windows, hides and shows them, and gives Windows' taskbar back when Orbis leaves full screen or
@@ -17,7 +19,7 @@ use windows::core::{w, BOOL};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, APPBARDATA};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindowVisible,
+    EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindowVisible, IsZoomed,
     SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNA, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
@@ -25,9 +27,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
 pub const PREFIX: &str = "bar-";
 /// the bar on the main window's screen (that page's own buttons go there)
 pub const MAIN: &str = "bar-main";
-/// the bar's height in logical pixels: the band and the icons
-const BAR: f64 = 56.0;
-/// with a right-click menu or the window list open, the window grows upward to make room for it
+/// the bar window's height in logical pixels: the floating icons on their glass base, and the gap under them
+const BAR: f64 = 80.0;
+/// slid away, the window is just this tall: the glowing line that says the bar is there
+const HINT: f64 = 8.0;
+/// how long sliding away takes before the window shrinks to the line
+const SLIDE: Duration = Duration::from_millis(220);
+/// the width (logical pixels) a bar starts with, until its page says how wide its icons are
+const START_W: f64 = 600.0;
+/// with a right-click menu or the window list open, the window grows upward (and across the screen) to make room
 const TALL: f64 = 560.0;
 /// after the mouse leaves a bar that something covers, it stays this long before sliding away
 const GRACE: Duration = Duration::from_millis(500);
@@ -37,7 +45,13 @@ struct Bar {
     /// the screen, in real pixels
     mon: RECT,
     scale: f64,
+    /// the icons' width plus a margin, in real pixels (from the page)
+    width: i32,
     shown: bool,
+    /// when it last slid up or away
+    since: Instant,
+    /// a full-screen window covers it: no line either, the window is hidden
+    full: bool,
     tall: bool,
     /// the last moment something wanted it up (the mouse at the edge or over it, a menu open)
     needed: Instant,
@@ -54,8 +68,32 @@ static WATCHER: OnceLock<()> = OnceLock::new();
 fn hwnd(v: isize) -> HWND {
     HWND(v as *mut _)
 }
-fn bar_h(b: &Bar) -> i32 {
-    ((if b.tall { TALL } else { BAR }) * b.scale).round() as i32
+fn px(v: f64, b: &Bar) -> i32 {
+    (v * b.scale).round() as i32
+}
+/// Where a bar's window goes, centred at the foot of its screen: up, the icons' width; slid away, the same width
+/// but only the line's height; with a menu open, the whole width and room above.
+fn want_rect(b: &Bar) -> RECT {
+    let mw = b.mon.right - b.mon.left;
+    let (w, h) = if b.tall {
+        (mw, px(TALL, b))
+    } else if b.shown || b.since.elapsed() < SLIDE {
+        (b.width.min(mw), px(BAR, b))
+    } else {
+        (b.width.min(mw), px(HINT, b))
+    };
+    let left = b.mon.left + (mw - w) / 2;
+    RECT { left, top: b.mon.bottom - h, right: left + w, bottom: b.mon.bottom }
+}
+/// The bar's spot when up (what a window has to overlap to cover it).
+fn spot(b: &Bar) -> RECT {
+    let mw = b.mon.right - b.mon.left;
+    let w = b.width.min(mw);
+    let left = b.mon.left + (mw - w) / 2;
+    RECT { left, top: b.mon.bottom - px(BAR, b), right: left + w, bottom: b.mon.bottom }
+}
+fn inside(p: &POINT, r: &RECT) -> bool {
+    p.x >= r.left && p.x < r.right && p.y >= r.top && p.y <= r.bottom
 }
 
 /// Whether Orbis's bars are up (the other screens' views leave the bar to them then).
@@ -72,13 +110,28 @@ pub struct Info {
     y: i32,
     w: i32,
     h: i32,
+    /// up or slid away right now (a page that loads late missed the news)
+    up: bool,
 }
 #[tauri::command]
 pub fn bar_info(window: tauri::WebviewWindow) -> Option<Info> {
     let label = window.label().to_string();
     let bars = BARS.lock().unwrap();
     let b = bars.as_ref()?.get(&label)?;
-    Some(Info { x: b.mon.left, y: b.mon.top, w: b.mon.right - b.mon.left, h: b.mon.bottom - b.mon.top, label })
+    Some(Info { x: b.mon.left, y: b.mon.top, w: b.mon.right - b.mon.left, h: b.mon.bottom - b.mon.top, up: b.shown, label })
+}
+
+/// The page's icons (and a margin for their glow) take this many logical pixels across: the window fits them.
+#[tauri::command]
+pub fn bar_width(window: tauri::WebviewWindow, w: f64) {
+    let label = window.label().to_string();
+    let mut bars = BARS.lock().unwrap();
+    let Some(b) = bars.as_mut().and_then(|m| m.get_mut(&label)) else { return };
+    let w = px(w.max(80.0), b).min(b.mon.right - b.mon.left);
+    if w != b.width {
+        b.width = w;
+        place(b);
+    }
 }
 
 /// A right-click menu or the window list opens (the bar grows upward to make room) or closes.
@@ -96,9 +149,9 @@ pub fn bar_tall(window: tauri::WebviewWindow, on: bool) {
 }
 
 fn place(b: &Bar) {
-    let h = bar_h(b);
+    let r = want_rect(b);
     unsafe {
-        let _ = SetWindowPos(hwnd(b.hwnd), Some(HWND_TOPMOST), b.mon.left, b.mon.bottom - h, b.mon.right - b.mon.left, h, SWP_NOACTIVATE);
+        let _ = SetWindowPos(hwnd(b.hwnd), Some(HWND_TOPMOST), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
     }
 }
 
@@ -118,8 +171,11 @@ pub fn sync(app: &AppHandle) {
         if known == Some((mon, m.scale_factor())) && app.get_webview_window(&label).is_some() {
             continue;
         }
-        let Some(h) = window(app, &label, &mon, m.scale_factor()) else { continue };
-        let b = Bar { hwnd: h, mon, scale: m.scale_factor(), shown: true, tall: false, needed: Instant::now() };
+        let scale = m.scale_factor();
+        let width = BARS.lock().unwrap().as_ref().and_then(|m| m.get(&label).map(|b| b.width)).unwrap_or((START_W * scale).round() as i32);
+        let mut b = Bar { hwnd: 0, mon, scale, width, shown: true, since: Instant::now(), full: false, tall: false, needed: Instant::now() };
+        let Some(h) = window(app, &label, &want_rect(&b), scale) else { continue };
+        b.hwnd = h;
         place(&b);
         unsafe {
             let _ = ShowWindow(hwnd(h), SW_SHOWNOACTIVATE);
@@ -154,7 +210,7 @@ pub fn sync(app: &AppHandle) {
 
 /// The bar's window, made on its own screen from the start: made elsewhere and moved, the page inside would keep
 /// the first screen's scale (small icons on a 150% laptop screen).
-fn window(app: &AppHandle, label: &str, mon: &RECT, scale: f64) -> Option<isize> {
+fn window(app: &AppHandle, label: &str, r: &RECT, scale: f64) -> Option<isize> {
     if let Some(w) = app.get_webview_window(label) {
         return w.hwnd().ok().map(|h| h.0 as isize);
     }
@@ -164,8 +220,8 @@ fn window(app: &AppHandle, label: &str, mon: &RECT, scale: f64) -> Option<isize>
         .into_iter()
         .fold(WebviewWindowBuilder::new(app, label, WebviewUrl::App("bar.html".into())), |b, a| b.additional_browser_args(&a))
         .title("Orbis taskbar")
-        .position(mon.left as f64 / unit, (mon.bottom as f64 - BAR * scale) / unit)
-        .inner_size((mon.right - mon.left) as f64 / scale, BAR)
+        .position(r.left as f64 / unit, r.top as f64 / unit)
+        .inner_size((r.right - r.left) as f64 / scale, (r.bottom - r.top) as f64 / scale)
         .decorations(false)
         .transparent(true)
         .shadow(false)
@@ -203,9 +259,16 @@ const DWMWA_CLOAKED: u32 = 14;
 /// The windows that can be in a bar's way, front to back: real windows (Orbis Explorer's too) and Orbis's own
 /// full-screen views (marked), shown, not minimised, not hidden by Windows (another virtual desktop, a suspended
 /// app), not tool windows or the desktop.
-fn windows_front_to_back() -> Vec<(RECT, bool)> {
+struct Win {
+    r: RECT,
+    /// one of Orbis's own full-screen views
+    ours: bool,
+    /// maximized (a window that fills the screen without being maximized is a full-screen one)
+    zoomed: bool,
+}
+fn windows_front_to_back() -> Vec<Win> {
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
-        let out = &mut *(l.0 as *mut (Vec<(RECT, bool)>, HashSet<isize>, HashSet<isize>));
+        let out = &mut *(l.0 as *mut (Vec<Win>, HashSet<isize>, HashSet<isize>));
         let id = h.0 as isize;
         if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || out.2.contains(&id) {
             return true.into();
@@ -227,23 +290,23 @@ fn windows_front_to_back() -> Vec<(RECT, bool)> {
         }
         let mut r = RECT::default();
         if GetWindowRect(h, &mut r).is_ok() && r.right - r.left > 40 && r.bottom - r.top > 40 {
-            out.0.push((r, ours));
+            out.0.push(Win { r, ours, zoomed: IsZoomed(h).as_bool() });
         }
         true.into()
     }
     let ours = OURS.lock().unwrap().clone().unwrap_or_default();
     let skip = SKIP.lock().unwrap().clone().unwrap_or_default();
-    let mut acc: (Vec<(RECT, bool)>, HashSet<isize>, HashSet<isize>) = (Vec::new(), ours, skip);
+    let mut acc: (Vec<Win>, HashSet<isize>, HashSet<isize>) = (Vec::new(), ours, skip);
     unsafe {
         let _ = EnumWindows(Some(each), LPARAM(&mut acc as *mut _ as isize));   // front to back
     }
     acc.0
 }
 
-/// Something covers the strip: the frontmost window over it is another program's (or Orbis Explorer's), not one
-/// of Orbis's own full-screen views.
-fn covered(wins: &[(RECT, bool)], strip: &RECT) -> bool {
-    wins.iter().find(|(r, _)| overlaps(r, strip, 6)).is_some_and(|(_, ours)| !ours)
+/// The frontmost window over a bar's spot, when it is another program's (or Orbis Explorer's), not one of Orbis's
+/// own full-screen views.
+fn covering<'a>(wins: &'a [Win], spot: &RECT) -> Option<&'a Win> {
+    wins.iter().find(|w| overlaps(&w.r, spot, 6)).filter(|w| !w.ours)
 }
 
 fn overlaps(a: &RECT, b: &RECT, min_h: i32) -> bool {
@@ -271,65 +334,58 @@ fn watch(app: AppHandle) {
             let mut bars = BARS.lock().unwrap();
             let Some(map) = bars.as_mut() else { continue };
             for (label, b) in map.iter_mut() {
-                let full = (BAR * b.scale).round() as i32;
-                let strip = RECT { left: b.mon.left, top: b.mon.bottom - full, right: b.mon.right, bottom: b.mon.bottom };
-                let covered = covered(&wins, &strip);
+                let front = covering(&wins, &spot(b));
+                let covered = front.is_some();
+                // a full-screen window (a video, a game): no line and no coming back at the edge, as with Windows'
+                // own taskbar
+                b.full = front.is_some_and(|w| !w.zoomed && w.r.left <= b.mon.left && w.r.top <= b.mon.top && w.r.right >= b.mon.right && w.r.bottom >= b.mon.bottom);
                 let on_screen = cur.x >= b.mon.left && cur.x < b.mon.right;
                 let at_edge = on_screen && cur.y >= b.mon.bottom - 3 && cur.y <= b.mon.bottom;
-                let over = b.shown && on_screen && cur.y >= b.mon.bottom - bar_h(b) && cur.y <= b.mon.bottom;
-                if at_edge || over || b.tall {
+                // over the bar, or over the line it left
+                let over = !b.full && inside(&cur, &want_rect(b));
+                if !b.full && (at_edge || over || b.tall) {
                     b.needed = Instant::now();
                 }
-                let up = !covered || b.needed.elapsed() < GRACE;
+                let up = !covered || (!b.full && b.needed.elapsed() < GRACE);
                 if up != b.shown {
                     b.shown = up;
+                    b.since = Instant::now();
                     changes.push((label.clone(), up));
-                    unsafe {
-                        if up {
+                    if up {
+                        unsafe {
                             let _ = ShowWindow(hwnd(b.hwnd), SW_SHOWNOACTIVATE);
-                            place(b);
                         }
+                        place(b);
                     }
-                } else if up {
-                    // Windows rescales a window that lands on a screen of another scale after it was placed: put
-                    // it back exactly (the page inside then has that screen's scale)
-                    let mut r = RECT::default();
-                    let h = bar_h(b);
-                    let want = RECT { left: b.mon.left, top: b.mon.bottom - h, right: b.mon.right, bottom: b.mon.bottom };
-                    if !unsafe { IsWindowVisible(hwnd(b.hwnd)) }.as_bool() {
-                        // a new window's page, once ready, can hide it again: up means visible
-                        unsafe {
-                            let _ = ShowWindow(hwnd(b.hwnd), SW_SHOWNOACTIVATE);
-                        }
+                    continue;
+                }
+                // slid away under a full-screen window, it goes out of sight once the slide is over
+                let visible = b.shown || !b.full || b.since.elapsed() < SLIDE;
+                let is_visible = unsafe { IsWindowVisible(hwnd(b.hwnd)) }.as_bool();
+                let mut r = RECT::default();
+                if visible != is_visible {
+                    // (also: a new window's page, once ready, can hide it again)
+                    unsafe {
+                        let _ = ShowWindow(hwnd(b.hwnd), if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+                    }
+                    if visible {
                         place(b);
-                    } else if unsafe { GetWindowRect(hwnd(b.hwnd), &mut r) }.is_ok() && r != want {
-                        place(b);
-                    } else if tick % 16 == 0 {
-                        // another always-on-top window may have come in front of it
-                        unsafe {
-                            let _ = SetWindowPos(hwnd(b.hwnd), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                        }
+                    }
+                } else if visible && unsafe { GetWindowRect(hwnd(b.hwnd), &mut r) }.is_ok() && r != want_rect(b) {
+                    // the slide is over: down to the line. And Windows rescales a window that lands on a screen of
+                    // another scale after it was placed: put it back exactly (the page inside then has that
+                    // screen's scale)
+                    place(b);
+                } else if visible && tick % 16 == 0 {
+                    // another always-on-top window may have come in front of it
+                    unsafe {
+                        let _ = SetWindowPos(hwnd(b.hwnd), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                     }
                 }
             }
         }
         for (label, up) in changes {
             let _ = app.emit_to(label.as_str(), "bar-slide", up);
-            if !up {
-                // out of the way once it has slid down (unless it came back meanwhile)
-                let label2 = label.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(200));
-                    let bars = BARS.lock().unwrap();
-                    if let Some(b) = bars.as_ref().and_then(|m| m.get(&label2)) {
-                        if !b.shown {
-                            unsafe {
-                                let _ = ShowWindow(hwnd(b.hwnd), SW_HIDE);
-                            }
-                        }
-                    }
-                });
-            }
         }
         if tick % 25 == 0 {
             windows_taskbar(true); // Explorer restarted brings its taskbar back: out of sight again

@@ -2,7 +2,8 @@
 // Orbis's taskbar on one screen, in a window of its own that stays on top (bars.rs): the main page works out the
 // buttons for the windows on this screen and sends them; this page shows them, the window list on hover and the
 // right-click menu, and sends the clicks back (the main page brings windows up and runs the menus' actions).
-// It slides away while a window covers it and comes back when the mouse touches the screen's bottom edge.
+// It slides away while a window covers it, leaving a glowing line, and comes back when the mouse touches that line
+// or the screen's bottom edge. Its window is as wide as its icons (bars.rs centres it).
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const $ = id => document.getElementById(id);
@@ -20,20 +21,32 @@ listen('orbis-theme', e => applyTheme(e.payload));
 // this bar's screen, in real pixels: the main page puts the windows on that screen here
 let geo = null;
 const sendGeo = async () => {
-  if (!geo) { try { geo = await invoke('bar_info'); } catch { geo = null; } }
-  if (geo) window.__TAURI__.event.emit('bar-geo', { label: myLabel, x: geo.x, y: geo.y, w: geo.w, h: geo.h, screen: true }).catch(() => {});
+  if (!geo) {
+    try { geo = await invoke('bar_info'); } catch { geo = null; }
+    if (!geo) { setTimeout(sendGeo, 300); return; }     // the bar isn't registered yet: again shortly
+    document.body.classList.toggle('slid', !geo.up);
+  }
+  window.__TAURI__.event.emit('bar-geo', { label: myLabel, x: geo.x, y: geo.y, w: geo.w, h: geo.h, screen: true }).catch(() => {});
 };
 listen('bar-ask', sendGeo);
-setTimeout(sendGeo, 200); setTimeout(sendGeo, 1500);
+setTimeout(sendGeo, 150);
 const barDo = a => window.__TAURI__.event.emit('bar-do', a).catch(() => {});
 
 // sliding away (something covers this screen's foot) and back
 listen('bar-slide', e => {
   const up = !!e.payload;
   document.body.classList.toggle('slid', !up);
-  if (up) { document.body.classList.remove('slide-in'); void document.body.offsetWidth; document.body.classList.add('slide-in'); }
-  else { $('tbpop').hidden = true; $('tbmenu').hidden = true; popFor = null; tall(false); }
+  if (!up) { $('tbpop').hidden = true; $('tbmenu').hidden = true; popFor = null; tall(false); }
 });
+
+// the window fits the icons, with room at both ends for the base's fade and the icons' glow
+let fitW = -1;
+function fit() {
+  const d = $('dock'), w = d.innerHTML ? d.scrollWidth + 48 : 0;
+  if (w === fitW) return;
+  fitW = w; invoke('bar_width', { w }).catch(() => {});
+}
+document.fonts.ready.then(fit);
 
 // a menu or the window list needs room: the window grows upward while one is open
 let isTall = false, tallT = 0;
@@ -48,6 +61,7 @@ listen('bar-half', e => {
   const b = ((e.payload || {}).bars || {})[myLabel], on = !!(b && b.html);
   half = on ? b : { items: {} };
   $('dock').innerHTML = on ? b.html : '';
+  requestAnimationFrame(fit);
   if (!on) { $('tbpop').hidden = true; $('tbmenu').hidden = true; popFor = null; tall(false); }
   else if (popFor) showPop(popFor);
 });
