@@ -116,7 +116,7 @@ pub fn sync(app: &AppHandle) {
         if known == Some((mon, m.scale_factor())) && app.get_webview_window(&label).is_some() {
             continue;
         }
-        let Some(h) = window(app, &label) else { continue };
+        let Some(h) = window(app, &label, &mon, m.scale_factor()) else { continue };
         let b = Bar { hwnd: h, mon, scale: m.scale_factor(), shown: true, tall: false, needed: Instant::now() };
         place(&b);
         unsafe {
@@ -154,14 +154,20 @@ pub fn sync(app: &AppHandle) {
     }
 }
 
-fn window(app: &AppHandle, label: &str) -> Option<isize> {
+/// The bar's window, made on its own screen from the start: made elsewhere and moved, the page inside would keep
+/// the first screen's scale (small icons on a 150% laptop screen).
+fn window(app: &AppHandle, label: &str, mon: &RECT, scale: f64) -> Option<isize> {
     if let Some(w) = app.get_webview_window(label) {
         return w.hwnd().ok().map(|h| h.0 as isize);
     }
+    // a new window's place is read in the main screen's units, its size in its own screen's
+    let unit = app.primary_monitor().ok().flatten().map(|m| m.scale_factor()).unwrap_or(1.0);
     let w = crate::companion::browser_args(app)
         .into_iter()
         .fold(WebviewWindowBuilder::new(app, label, WebviewUrl::App("bar.html".into())), |b, a| b.additional_browser_args(&a))
         .title("Orbis taskbar")
+        .position(mon.left as f64 / unit, (mon.bottom as f64 - BAR * scale) / unit)
+        .inner_size((mon.right - mon.left) as f64 / scale, BAR)
         .decorations(false)
         .transparent(true)
         .shadow(false)
