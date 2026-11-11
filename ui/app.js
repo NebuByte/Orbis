@@ -1124,8 +1124,6 @@ function barFit() {
   const atBottom = innerHeight >= screen.height - 2 && strip >= 36 && strip <= 90;
   document.body.classList.toggle('tbfit', atBottom);
   if (atBottom) document.documentElement.style.setProperty('--tbh', strip + 'px');
-  // Orbis's taskbar windows stand on Windows' taskbar: this page keeps clear of both
-  document.documentElement.style.setProperty('--wsb', (innerHeight >= screen.height - 2 && strip > 0 && strip <= 200 ? strip : 0) + 'px');
 }
 addEventListener('resize', barFit); barFit(); setInterval(barFit, 5000);
 async function tbActivate(w, toggle = true) { try { await invoke('taskbar_activate', { hwnd: w.hwnd, toggle }); } catch (e) { toast(String(e)); } }

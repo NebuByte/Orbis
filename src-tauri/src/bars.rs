@@ -1,10 +1,10 @@
 //! The taskbar as windows of its own. With Orbis full screen, every screen gets a bar at its foot: a thin window
-//! that stays on top of everything and never takes the focus. Windows' own taskbar is left alone: the bar floats
-//! just above it (at the bottom of the screen's work area), its window only as wide as its icons. It slides away
-//! while a window covers its spot, leaving a thin glowing line, and comes back when the mouse rests on that line
-//! (or touches the bottom edge, where Windows' taskbar hides itself), or once nothing covers it any more. With no
-//! window there it simply stays. A full-screen window (a video, a game) hides it entirely, line and all, as Windows
-//! does with its own taskbar.
+//! that stays on top of everything and never takes the focus, its window only as wide as its icons. Windows' own
+//! taskbar is left alone: Orbis full screen covers it (Windows puts it behind a full-screen window), so the bar
+//! floats at the very bottom of the screen. It slides away while a window covers its spot, leaving a thin glowing
+//! line at the edge, and comes back when the mouse touches the edge or rests on the line, or once nothing covers it
+//! any more. With no window there it simply stays. Where Windows' taskbar is in front (another program has the
+//! screen), or a full-screen window (a video, a game) covers it, the bar is out of sight entirely, line and all.
 //!
 //! The bar's buttons come from the main page, the way the other screens' bars always have (bar.js): this module
 //! only places the windows, hides and shows them.
@@ -20,7 +20,6 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use windows::core::{w, BOOL};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_SETSTATE, APPBARDATA};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindowVisible, IsZoomed,
@@ -37,8 +36,7 @@ const BAR: f64 = 80.0;
 const HINT: f64 = 8.0;
 /// and at most this wide (logical pixels)
 const HINT_W: f64 = 520.0;
-/// the mouse rests on the line this many checks (of 120 ms) before the bar comes back: passing over it on the way
-/// to Windows' taskbar doesn't bring it up
+/// the mouse rests on the line this many checks (of 120 ms) before the bar comes back: passing over it doesn't
 const DWELL: u8 = 2;
 /// how long sliding away takes before the window shrinks to the line
 const SLIDE: Duration = Duration::from_millis(220);
@@ -53,16 +51,14 @@ struct Bar {
     hwnd: isize,
     /// the screen, in real pixels
     mon: RECT,
-    /// where the bar stands: the bottom of the screen's work area (just above Windows' taskbar)
-    floor: i32,
     scale: f64,
     /// the icons' width plus a margin, in real pixels (from the page)
     width: i32,
     shown: bool,
     /// when it last slid up or away
     since: Instant,
-    /// a full-screen window covers it: no line either, the window is hidden
-    full: bool,
+    /// a full-screen window covers it, or Windows' taskbar is in front there: no line either, the window is hidden
+    away: bool,
     /// no buttons on it (a screen with no windows): the window stays hidden
     empty: bool,
     tall: bool,
@@ -89,7 +85,7 @@ fn hwnd(v: isize) -> HWND {
 fn px(v: f64, b: &Bar) -> i32 {
     (v * b.scale).round() as i32
 }
-/// Where a bar's window goes, centred on its screen and standing on the work area's bottom: up, the icons' width;
+/// Where a bar's window goes, centred at the foot of its screen: up, the icons' width;
 /// slid away, the line's height and width; with a menu open, the whole width and room above.
 fn want_rect(b: &Bar) -> RECT {
     let mw = b.mon.right - b.mon.left;
@@ -101,26 +97,14 @@ fn want_rect(b: &Bar) -> RECT {
         (b.width.min(mw).min(px(HINT_W, b)), px(HINT, b))
     };
     let left = b.mon.left + (mw - w) / 2;
-    RECT { left, top: b.floor - h, right: left + w, bottom: b.floor }
+    RECT { left, top: b.mon.bottom - h, right: left + w, bottom: b.mon.bottom }
 }
 /// The bar's spot when up (what a window has to overlap to cover it).
 fn spot(b: &Bar) -> RECT {
     let mw = b.mon.right - b.mon.left;
     let w = b.width.min(mw);
     let left = b.mon.left + (mw - w) / 2;
-    RECT { left, top: b.floor - px(BAR, b), right: left + w, bottom: b.floor }
-}
-/// The bottom of a screen's work area: the top of Windows' taskbar when it is at the bottom and stays up.
-fn floor_of(mon: &RECT) -> i32 {
-    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-    let centre = POINT { x: (mon.left + mon.right) / 2, y: (mon.top + mon.bottom) / 2 };
-    let ok = unsafe { GetMonitorInfoW(MonitorFromPoint(centre, MONITOR_DEFAULTTONEAREST), &mut mi) }.as_bool();
-    let work = mi.rcWork.bottom;
-    if ok && mi.rcMonitor == *mon && work > mon.top + (mon.bottom - mon.top) / 2 && work <= mon.bottom {
-        work
-    } else {
-        mon.bottom
-    }
+    RECT { left, top: b.mon.bottom - px(BAR, b), right: left + w, bottom: b.mon.bottom }
 }
 fn inside(p: &POINT, r: &RECT) -> bool {
     p.x >= r.left && p.x < r.right && p.y >= r.top && p.y <= r.bottom
@@ -228,7 +212,7 @@ fn sync_once(app: &AppHandle) {
         }
         let scale = m.scale_factor();
         let width = BARS.lock().unwrap().as_ref().and_then(|m| m.get(&label).map(|b| b.width)).unwrap_or((START_W * scale).round() as i32);
-        let mut b = Bar { hwnd: 0, mon, floor: floor_of(&mon), scale, width, shown: true, since: Instant::now(), full: false, empty: false, tall: false, needed: Instant::now(), hover: 0 };
+        let mut b = Bar { hwnd: 0, mon, scale, width, shown: true, since: Instant::now(), away: false, empty: false, tall: false, needed: Instant::now(), hover: 0 };
         let Some(h) = window(app, &label, &want_rect(&b), scale) else { continue };
         b.hwnd = h;
         place(&b);
@@ -317,6 +301,8 @@ struct Win {
     ours: bool,
     /// maximized (a window that fills the screen without being maximized is a full-screen one)
     zoomed: bool,
+    /// Windows' taskbar
+    tray: bool,
 }
 fn windows_front_to_back() -> Vec<Win> {
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
@@ -327,7 +313,7 @@ fn windows_front_to_back() -> Vec<Win> {
         }
         let ours = out.1.contains(&id);
         let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
-        if !ours && ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) != 0 {
+        if !ours && ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) != 0 && !is_tray(h) {
             return true.into();
         }
         let mut cloaked: u32 = 0;
@@ -337,12 +323,13 @@ fn windows_front_to_back() -> Vec<Win> {
         let mut class = [0u16; 64];
         let n = GetClassNameW(h, &mut class) as usize;
         let class = String::from_utf16_lossy(&class[..n]);
-        if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Windows.UI.Core.CoreWindow" | "XamlExplorerHostIslandWindow" | "TopLevelWindowForOverflowXamlIsland") {
+        let tray = matches!(class.as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd");
+        if matches!(class.as_str(), "Progman" | "WorkerW" | "Windows.UI.Core.CoreWindow" | "XamlExplorerHostIslandWindow" | "TopLevelWindowForOverflowXamlIsland") {
             return true.into();
         }
         let mut r = RECT::default();
         if GetWindowRect(h, &mut r).is_ok() && r.right - r.left > 40 && r.bottom - r.top > 40 {
-            out.0.push(Win { r, ours, zoomed: IsZoomed(h).as_bool() });
+            out.0.push(Win { r, ours, zoomed: IsZoomed(h).as_bool(), tray });
         }
         true.into()
     }
@@ -355,6 +342,12 @@ fn windows_front_to_back() -> Vec<Win> {
     acc.0
 }
 
+fn is_tray(h: HWND) -> bool {
+    let mut class = [0u16; 32];
+    let n = unsafe { GetClassNameW(h, &mut class) } as usize;
+    matches!(String::from_utf16_lossy(&class[..n]).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+}
+
 /// The frontmost window over a bar's spot, when it is another program's (or Orbis Explorer's), not one of Orbis's
 /// own full-screen views.
 fn covering<'a>(wins: &'a [Win], spot: &RECT) -> Option<&'a Win> {
@@ -365,6 +358,14 @@ fn overlaps(a: &RECT, b: &RECT, min_h: i32) -> bool {
     let w = a.right.min(b.right) - a.left.max(b.left);
     let h = a.bottom.min(b.bottom) - a.top.max(b.top);
     w > 40 && h >= min_h
+}
+
+/// A bar slid up or away. Every bar page hears every one of these (a page's listener hears events for any
+/// window), so each says which bar it is for.
+#[derive(Clone, serde::Serialize)]
+struct Slide {
+    label: String,
+    up: bool,
 }
 
 fn watch(app: AppHandle) {
@@ -386,25 +387,21 @@ fn watch(app: AppHandle) {
             let mut bars = BARS.lock().unwrap();
             let Some(map) = bars.as_mut() else { continue };
             for (label, b) in map.iter_mut() {
-                if tick % 25 == 1 {
-                    b.floor = floor_of(&b.mon); // Windows' taskbar moved, grew, or was set to hide itself
-                }
                 let front = covering(&wins, &spot(b));
                 let covered = front.is_some();
-                // a full-screen window (a video, a game): no line and no coming back at the edge, as with Windows'
-                // own taskbar
-                b.full = front.is_some_and(|w| !w.zoomed && w.r.left <= b.mon.left && w.r.top <= b.mon.top && w.r.right >= b.mon.right && w.r.bottom >= b.mon.bottom);
+                // Windows' taskbar in front (another program has the screen: it is the bar there), or a full-screen
+                // window (a video, a game): out of sight, no line, no coming back at the edge
+                b.away = front.is_some_and(|w| w.tray || (!w.zoomed && w.r.left <= b.mon.left && w.r.top <= b.mon.top && w.r.right >= b.mon.right && w.r.bottom >= b.mon.bottom));
                 let on_screen = cur.x >= b.mon.left && cur.x < b.mon.right;
-                // the screen's bottom edge, only where Windows' taskbar isn't (going to it mustn't bring this up)
-                let at_edge = on_screen && b.floor >= b.mon.bottom - 2 && cur.y >= b.mon.bottom - 3 && cur.y <= b.mon.bottom;
+                let at_edge = on_screen && cur.y >= b.mon.bottom - 3 && cur.y <= b.mon.bottom;
                 // over the bar, or resting on the line it left
-                let on = !b.full && !b.empty && inside(&cur, &want_rect(b));
+                let on = !b.away && !b.empty && inside(&cur, &want_rect(b));
                 b.hover = if on && !b.shown { b.hover.saturating_add(1) } else { 0 };
                 let over = on && (b.shown || b.hover >= DWELL);
-                if !b.full && !b.empty && (at_edge || over || b.tall) {
+                if !b.away && !b.empty && (at_edge || over || b.tall) {
                     b.needed = Instant::now();
                 }
-                let up = !covered || (!b.full && b.needed.elapsed() < GRACE);
+                let up = !covered || (!b.away && b.needed.elapsed() < GRACE);
                 if up != b.shown {
                     b.shown = up;
                     b.since = Instant::now();
@@ -415,8 +412,8 @@ fn watch(app: AppHandle) {
                     }
                     continue;
                 }
-                // slid away under a full-screen window, it goes out of sight once the slide is over
-                let visible = !b.empty && (b.shown || !b.full || b.since.elapsed() < SLIDE);
+                // slid away where it is to be out of sight, it goes once the slide is over
+                let visible = !b.empty && (b.shown || !b.away || b.since.elapsed() < SLIDE);
                 let is_visible = unsafe { IsWindowVisible(hwnd(b.hwnd)) }.as_bool();
                 let mut r = RECT::default();
                 if visible != is_visible {
@@ -439,13 +436,13 @@ fn watch(app: AppHandle) {
             }
         }
         for (label, up) in changes {
-            let _ = app.emit_to(label.as_str(), "bar-slide", up);
+            let _ = app.emit_to(label.as_str(), "bar-slide", Slide { label: label.clone(), up });
         }
         if tick % 25 == 0 {
             // now and then each page hears it again: one that missed the news (still loading, say) catches up
             let now: Vec<(String, bool)> = BARS.lock().unwrap().as_ref().map(|m| m.iter().map(|(l, b)| (l.clone(), b.shown)).collect()).unwrap_or_default();
             for (label, up) in now {
-                let _ = app.emit_to(label.as_str(), "bar-slide", up);
+                let _ = app.emit_to(label.as_str(), "bar-slide", Slide { label: label.clone(), up });
             }
         }
     }

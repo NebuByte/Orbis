@@ -36,7 +36,9 @@ const barDo = a => window.__TAURI__.event.emit('bar-do', a).catch(() => {});
 
 // sliding away (something covers this screen's foot) and back
 listen('bar-slide', e => {
-  const up = !!e.payload; slides++;
+  const p = e.payload || {};
+  if (p.label !== myLabel) return;                     // another screen's bar
+  const up = !!p.up; slides++;
   document.body.classList.toggle('slid', !up);
   if (!up) { $('tbpop').hidden = true; $('tbmenu').hidden = true; popFor = null; tall(false); }
 });
