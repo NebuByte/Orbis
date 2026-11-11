@@ -1098,6 +1098,17 @@ function tbRoom() {
   document.body.classList.toggle('tbup', dr.width > 0 && dr.right > innerWidth - 24 - sr.width - 14);
 }
 addEventListener('resize', tbRoom);
+
+// The bar at the bottom of a screen fits the strip Windows keeps there for its own taskbar (the screen's height
+// minus its work area), so a maximized window ends where the bar begins. In a smaller window, or with the taskbar
+// elsewhere or hidden, the bar keeps its own height.
+function barFit() {
+  const strip = screen.height - screen.availHeight - Math.max(0, (screen.availTop ?? 0) - (screen.top ?? screen.availTop ?? 0));
+  const atBottom = innerHeight >= screen.height - 2 && strip >= 36 && strip <= 90;
+  document.body.classList.toggle('tbfit', atBottom);
+  if (atBottom) document.documentElement.style.setProperty('--tbh', strip + 'px');
+}
+addEventListener('resize', barFit); barFit(); setInterval(barFit, 5000);
 async function tbActivate(w, toggle = true) { try { await invoke('taskbar_activate', { hwnd: w.hwnd, toggle }); } catch (e) { toast(String(e)); } }
 async function tbNew(it) {
   if (it.tool) { it.tool.open(); return; }
@@ -1325,6 +1336,13 @@ document.addEventListener('visibilitychange', fitCheck);
 setInterval(() => { if (kiosk && !document.hidden) fitCheck(); }, 4000);
 $('wmin').onclick = () => invoke('win_minimize');
 $('wmax').onclick = () => invoke('win_toggle_maximize');
+// the maximise button shows restore while the window is maximized
+const MAX_ICON = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="2.1" y="2.1" width="7.8" height="7.8" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>', RESTORE_ICON = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="3.8" width="6.2" height="6.2" rx="1.3" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M4 3.8V3a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-.8" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>';
+async function maxIcon() {
+  let m = false; try { m = await window.__TAURI__.window.getCurrentWindow().isMaximized(); } catch { return; }
+  const b = $('wmax'); b.innerHTML = m ? RESTORE_ICON : MAX_ICON; b.title = m ? 'Restore' : 'Maximise'; b.setAttribute('aria-label', b.title);
+}
+addEventListener('resize', maxIcon); maxIcon();
 $('wclose').onclick = () => invoke('win_hide');
 // the tray menu changed a setting (or Rust has something to say)
 listen('prefs-changed', () => refreshStatus());
@@ -2634,6 +2652,9 @@ let newsItems = [], newsTimer = null;
 const newsOn = () => setting('news', false) && W > 1050;
 async function refreshNews() {
   clearTimeout(newsTimer);
+  // the main screen keeps no ticker any more: the news is on the other screens (their own card)
+  newsItems = []; $('news').hidden = true; return;
+  // eslint-disable-next-line no-unreachable
   if (!setting('news', false)) { newsItems = []; $('news').hidden = true; return; }
   try { newsItems = await invoke('news', { feeds: setting('news_feeds', []) }); } catch { /* offline: keep what we had */ }
   renderNews();

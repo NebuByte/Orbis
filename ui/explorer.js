@@ -613,11 +613,19 @@ function closeTab(i) {
 }
 document.addEventListener('click', e => {
   const g = e.target.closest('[data-go]'); if (g && !e.target.closest('#rows .xrow')) { if (e.ctrlKey || e.button === 1) { newTab(g.dataset.go); renderTabs(); } else go(g.dataset.go); }
-  const w = e.target.closest('[data-win]'); if (w) invoke('explorer_win', { action: w.dataset.win });
+  const w = e.target.closest('[data-win]'); if (w) invoke('explorer_win', { action: w.dataset.win }).then(() => setTimeout(maxIcon, 120));
 });
 document.addEventListener('auxclick', e => { const g = e.target.closest('[data-go]'); if (g && e.button === 1) { newTab(g.dataset.go); renderTabs(); } });
 $('xhead').addEventListener('click', e => { const b = e.target.closest('[data-sort]'); if (!b) return; const s = T().sort; if (s.k === b.dataset.sort) s.d = -s.d; else { s.k = b.dataset.sort; s.d = b.dataset.sort === 'name' || b.dataset.sort === 'type' ? 1 : -1; } renderHead(); renderBody(); });
 $('back').onclick = back; $('fwd').onclick = fwd; $('up').onclick = up; $('reload').onclick = () => load(true);
+// the maximise button shows restore while the window is maximized
+const MAX_ICON = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="2.1" y="2.1" width="7.8" height="7.8" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>', RESTORE_ICON = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="3.8" width="6.2" height="6.2" rx="1.3" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M4 3.8V3a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-.8" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>';
+async function maxIcon() {
+  let m = false; try { m = await window.__TAURI__.window.getCurrentWindow().isMaximized(); } catch { return; }
+  const b = document.querySelector('[data-win="max"]'); if (!b) return;
+  b.innerHTML = m ? RESTORE_ICON : MAX_ICON; b.title = m ? 'Restore' : 'Maximise'; b.setAttribute('aria-label', b.title);
+}
+addEventListener('resize', maxIcon); maxIcon();
 document.querySelector('.xtop').addEventListener('dblclick', e => { if (!e.target.closest('button')) invoke('explorer_win', { action: 'max' }); });
 // the address: crumbs to click, or a path to type
 function editAddr() { const i = $('addrin'); $('crumbs').hidden = true; i.hidden = false; i.value = T().path || ''; i.focus(); i.select(); }

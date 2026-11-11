@@ -603,6 +603,14 @@ body.saver .tmpanel,body.saver .tmring{display:none!important}
     radial-gradient(55% 100% at 50% 100%,color-mix(in srgb,var(--acc) 34%,transparent),transparent 75%) left bottom/100% 32px no-repeat;
   z-index:6;overflow-x:auto;scrollbar-width:none}
 .dock:empty{display:none}
+/* at the bottom of a screen the bar fits the strip Windows keeps for its taskbar (--tbh, from the screen's own
+   numbers): a maximized window ends just where the bar begins instead of covering half of it */
+body.tbfit .dock{bottom:0;height:var(--tbh);padding:2px 22px 9px;gap:2px}
+body.tbfit .dock .tbi{width:38px;height:calc(var(--tbh) - 11px)}
+body.tbfit .dock .tbi img,body.tbfit .dock .tbi svg{width:min(28px,calc(var(--tbh) - 20px));height:min(28px,calc(var(--tbh) - 20px))}
+body.tbfit .dock .tbi:hover img,body.tbfit .dock .tbi:hover svg{transform:translateY(-2px) scale(1.06)}
+body.tbfit .dock .tbline{bottom:1px}
+body.tbfit .dock .tbf{height:calc(var(--tbh) - 11px)}
 .dock .tbi{position:relative;flex:none;width:44px;height:44px;display:grid;place-items:center;padding:0;border:0;border-radius:10px;background:transparent;cursor:pointer}
 .dock .tbi img{width:30px;height:30px;object-fit:contain;transition:transform .18s ease,filter .18s ease;filter:drop-shadow(0 3px 5px rgba(0,0,0,.45))}
 .dock .tbi:hover,.dock .tbi.front{background:transparent}

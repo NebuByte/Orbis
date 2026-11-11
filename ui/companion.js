@@ -714,6 +714,17 @@ addEventListener('mousedown', e => { if (!e.target.closest('#tbmenu')) $('tbmenu
 
 paintSky(); loadStatus(); loadApps(); tickClock(); tickStats(); refreshToday(); tickMusic(); tickNet(); tickProcs(); tickEject();
 setInterval(tickClock, 1000);
+
+// The bar at the bottom of a screen fits the strip Windows keeps there for its own taskbar (the screen's height
+// minus its work area), so a maximized window ends where the bar begins. In a smaller window, or with the taskbar
+// elsewhere or hidden, the bar keeps its own height.
+function barFit() {
+  const strip = screen.height - screen.availHeight - Math.max(0, (screen.availTop ?? 0) - (screen.top ?? screen.availTop ?? 0));
+  const atBottom = innerHeight >= screen.height - 2 && strip >= 36 && strip <= 90;
+  document.body.classList.toggle('tbfit', atBottom);
+  if (atBottom) document.documentElement.style.setProperty('--tbh', strip + 'px');
+}
+addEventListener('resize', barFit); barFit(); setInterval(barFit, 5000);
 setInterval(tickStats, 2000);
 setInterval(refreshToday, 60 * 1000);
 setInterval(() => { loadStatus(); loadApps(); }, 5 * 60 * 1000);
