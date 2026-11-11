@@ -41,9 +41,32 @@ pub fn open(app: &AppHandle, path: &str, select: &str) -> Result<(), String> {
         None => b,
     };
     let w = b.build().map_err(|e| e.to_string())?;
+    // maximized while Orbis is full screen, it fills the whole screen: Windows keeps its taskbar behind Orbis for
+    // Orbis's own windows, so the usual maximize (down to where that taskbar would be) left a strip of Orbis below
+    let (w2, app2) = (w.clone(), app.clone());
+    w.on_window_event(move |e| {
+        if matches!(e, tauri::WindowEvent::Resized(_)) && w2.is_maximized().unwrap_or(false) && crate::companion::main_up(&app2) {
+            fill_screen(&w2);
+        }
+    });
     let _ = w.set_focus();
     Ok(())
 }
+/// A maximized window over its whole screen (it stays maximized: "back" restores it as usual). Only posted, so it
+/// is safe from the window's own events.
+fn fill_screen(w: &WebviewWindow) {
+    let (Ok(Some(m)), Ok(h)) = (w.current_monitor(), w.hwnd()) else { return };
+    let h = HWND(h.0 as *mut _);
+    let (p, s) = (*m.position(), *m.size());
+    let mut r = windows::Win32::Foundation::RECT::default();
+    unsafe {
+        if GetWindowRect(h, &mut r).is_ok() && (r.left, r.top, r.right - r.left, r.bottom - r.top) == (p.x, p.y, s.width as i32, s.height as i32) {
+            return;
+        }
+        let _ = SetWindowPos(h, None, p.x, p.y, s.width as i32, s.height as i32, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    }
+}
+
 /// The window's own buttons: "min", "max" (or back), "close"; and its title (the folder's name).
 #[tauri::command]
 pub fn explorer_win(window: WebviewWindow, action: String, title: Option<String>) {
