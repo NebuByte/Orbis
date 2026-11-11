@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use windows::core::{Interface, HSTRING, PCSTR, PCWSTR};
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
@@ -41,30 +41,70 @@ pub fn open(app: &AppHandle, path: &str, select: &str) -> Result<(), String> {
         None => b,
     };
     let w = b.build().map_err(|e| e.to_string())?;
-    // maximized while Orbis is full screen, it fills the whole screen: Windows keeps its taskbar behind Orbis for
-    // Orbis's own windows, so the usual maximize (down to where that taskbar would be) left a strip of Orbis below
+    // maximized some other way (Win+Up, dragged to the top) while Orbis is full screen: over the whole screen
+    // instead (see fill)
     let (w2, app2) = (w.clone(), app.clone());
-    w.on_window_event(move |e| {
-        if matches!(e, tauri::WindowEvent::Resized(_)) && w2.is_maximized().unwrap_or(false) && crate::companion::main_up(&app2) {
-            fill_screen(&w2);
+    w.on_window_event(move |e| match e {
+        tauri::WindowEvent::Resized(_) if w2.is_maximized().unwrap_or(false) && crate::companion::main_up(&app2) => {
+            let w3 = w2.clone();
+            std::thread::spawn(move || {
+                if let Some(h) = win_of(&w3) {
+                    unsafe {
+                        let _ = ShowWindow(h, SW_RESTORE); // back to its own size first: that's where "back" goes
+                    }
+                }
+                fill(&w3);
+                let _ = w3.emit_to(w3.label(), "explorer-maxed", true);
+            });
         }
+        tauri::WindowEvent::Destroyed => {
+            if let (Some(h), Some(m)) = (win_of(&w2), FILLED.lock().unwrap().as_mut()) {
+                m.remove(&(h.0 as isize));
+            }
+        }
+        _ => {}
     });
     let _ = w.set_focus();
     Ok(())
 }
-/// A maximized window over its whole screen (it stays maximized: "back" restores it as usual). Only posted, so it
-/// is safe from the window's own events.
-fn fill_screen(w: &WebviewWindow) {
-    let (Ok(Some(m)), Ok(h)) = (w.current_monitor(), w.hwnd()) else { return };
-    let h = HWND(h.0 as *mut _);
+// Maximized while Orbis is full screen, a window fills its whole screen. Windows keeps its taskbar behind Orbis
+// for Orbis's own windows, and a maximized window without Windows' frame is always kept above where that taskbar
+// is: a strip of Orbis showed below it. So the window isn't maximized but sized to the screen, and where it was is
+// kept for "back".
+static FILLED: Mutex<Option<HashMap<isize, (i32, i32, i32, i32)>>> = Mutex::new(None);
+
+/// An Orbis Explorer window filling its screen (the taskbar windows treat it as maximized).
+pub fn is_filled(h: isize) -> bool {
+    FILLED.lock().unwrap().as_ref().is_some_and(|m| m.contains_key(&h))
+}
+fn win_of(w: &WebviewWindow) -> Option<HWND> {
+    w.hwnd().ok().map(|h| HWND(h.0 as *mut _))
+}
+fn fill(w: &WebviewWindow) {
+    let (Ok(Some(m)), Some(h)) = (w.current_monitor(), win_of(w)) else { return };
     let (p, s) = (*m.position(), *m.size());
     let mut r = windows::Win32::Foundation::RECT::default();
     unsafe {
-        if GetWindowRect(h, &mut r).is_ok() && (r.left, r.top, r.right - r.left, r.bottom - r.top) == (p.x, p.y, s.width as i32, s.height as i32) {
-            return;
-        }
+        let _ = GetWindowRect(h, &mut r);
+    }
+    FILLED.lock().unwrap().get_or_insert_with(HashMap::new).entry(h.0 as isize).or_insert((r.left, r.top, r.right - r.left, r.bottom - r.top));
+    unsafe {
         let _ = SetWindowPos(h, None, p.x, p.y, s.width as i32, s.height as i32, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
     }
+}
+/// Back where it was before it filled its screen (false: it wasn't filling it).
+fn unfill(w: &WebviewWindow) -> bool {
+    let Some(h) = win_of(w) else { return false };
+    let Some((x, y, cw, ch)) = FILLED.lock().unwrap().as_mut().and_then(|m| m.remove(&(h.0 as isize))) else { return false };
+    unsafe {
+        let _ = SetWindowPos(h, None, x, y, cw, ch, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    }
+    true
+}
+/// Maximized, or filling its screen: the page shows "restore".
+#[tauri::command]
+pub fn explorer_maxed(window: WebviewWindow) -> bool {
+    window.is_maximized().unwrap_or(false) || win_of(&window).is_some_and(|h| is_filled(h.0 as isize))
 }
 
 /// The window's own buttons: "min", "max" (or back), "close"; and its title (the folder's name).
@@ -72,7 +112,23 @@ fn fill_screen(w: &WebviewWindow) {
 pub fn explorer_win(window: WebviewWindow, action: String, title: Option<String>) {
     let _ = match action.as_str() {
         "min" => window.minimize(),
-        "max" => if window.is_maximized().unwrap_or(false) { window.unmaximize() } else { window.maximize() },
+        "max" => {
+            if unfill(&window) {
+                Ok(())
+            } else if crate::companion::main_up(window.app_handle()) {
+                if let (true, Some(h)) = (window.is_maximized().unwrap_or(false), win_of(&window)) {
+                    unsafe {
+                        let _ = ShowWindow(h, SW_RESTORE);
+                    }
+                }
+                fill(&window);
+                Ok(())
+            } else if window.is_maximized().unwrap_or(false) {
+                window.unmaximize()
+            } else {
+                window.maximize()
+            }
+        }
         "close" => window.destroy(),
         "title" => window.set_title(&format!("{} - Orbis Explorer", title.unwrap_or_default())),
         _ => Ok(()),

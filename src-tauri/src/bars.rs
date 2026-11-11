@@ -329,7 +329,7 @@ fn windows_front_to_back() -> Vec<Win> {
         }
         let mut r = RECT::default();
         if GetWindowRect(h, &mut r).is_ok() && r.right - r.left > 40 && r.bottom - r.top > 40 {
-            out.0.push(Win { r, ours, zoomed: IsZoomed(h).as_bool(), tray });
+            out.0.push(Win { r, ours, zoomed: IsZoomed(h).as_bool() || crate::explorer::is_filled(id), tray });
         }
         true.into()
     }
