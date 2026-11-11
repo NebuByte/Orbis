@@ -593,31 +593,38 @@ body.olock .sv-lock{display:block}
 .tmrb button{flex:1;height:36px}
 body.saver .tmpanel,body.saver .tmring{display:none!important}
 
-/* the taskbar: a floating bar at the bottom (it was a list of apps on the left) */
-.dock{left:50%;top:auto;bottom:14px;width:auto;max-width:calc(100% - 520px);transform:translateX(-50%);display:flex;align-items:center;gap:3px;padding:6px 8px;border-radius:16px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line),0 10px 34px rgba(0,0,0,.35);backdrop-filter:blur(14px);z-index:6;overflow-x:auto;scrollbar-width:none}
+/* the taskbar: the icons float on their own above a glass base - no panel around them, no box around an icon.
+   The base is painted as the bar's own background (a scrolling bar keeps it still): a soft glow, the glass slab and
+   its lit top edge, fading out at both ends. */
+.dock{left:50%;top:auto;bottom:10px;width:auto;max-width:calc(100% - 520px);transform:translateX(-50%);display:flex;align-items:center;gap:4px;padding:8px 22px 15px;border-radius:0;
+  background:
+    linear-gradient(90deg,transparent,color-mix(in srgb,var(--acc) 75%,transparent) 18%,color-mix(in srgb,var(--lit) 80%,transparent) 50%,color-mix(in srgb,var(--acc) 75%,transparent) 82%,transparent) left bottom 9px/100% 1px no-repeat,
+    linear-gradient(90deg,transparent,color-mix(in srgb,var(--bg2) 70%,transparent) 14%,color-mix(in srgb,var(--bg2) 70%,transparent) 86%,transparent) left bottom 3px/100% 6px no-repeat,
+    radial-gradient(50% 100% at 50% 100%,color-mix(in srgb,var(--acc) 26%,transparent),transparent 72%) left bottom/100% 26px no-repeat;
+  z-index:6;overflow-x:auto;scrollbar-width:none}
 .dock:empty{display:none}
 .dock .tbi{position:relative;flex:none;width:44px;height:44px;display:grid;place-items:center;padding:0;border:0;border-radius:10px;background:transparent;cursor:pointer}
-.dock .tbi img{width:28px;height:28px;object-fit:contain;transition:transform .15s ease}
-.dock .tbi:hover{background:color-mix(in srgb,var(--acc) 12%,transparent)}
-.dock .tbi:hover img{transform:translateY(-2px)}
-.dock .tbi.front{background:color-mix(in srgb,var(--acc) 18%,transparent)}
+.dock .tbi img{width:30px;height:30px;object-fit:contain;transition:transform .18s ease,filter .18s ease;filter:drop-shadow(0 3px 5px rgba(0,0,0,.45))}
+.dock .tbi:hover,.dock .tbi.front{background:transparent}
+.dock .tbi:hover img,.dock .tbi:hover svg{transform:translateY(-4px) scale(1.08);filter:drop-shadow(0 6px 10px color-mix(in srgb,var(--acc) 45%,transparent))}
+.dock .tbi.front img,.dock .tbi.front svg{filter:drop-shadow(0 0 9px color-mix(in srgb,var(--acc) 55%,transparent))}
 .dock .tbb{width:28px;height:28px;display:grid;place-items:center;border-radius:7px;background:color-mix(in srgb,var(--acc) 22%,transparent);color:var(--lit);font:700 11px var(--f-hd)}
 .dock .tbline{position:absolute;left:50%;bottom:3px;width:0;height:3px;border-radius:2px;transform:translateX(-50%);background:var(--dim);transition:width .2s ease}
 .dock .run .tbline,.dock .tbf .tbline{width:6px}
 .dock .many .tbline{width:12px;box-shadow:0 0 0 0 transparent}
-.dock .front .tbline{width:18px;background:var(--acc)}
-.dock .tbn{position:absolute;top:2px;right:2px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:#e5484d;color:#fff;font:700 9.5px/16px var(--f-ui);text-align:center;box-shadow:0 0 0 2px var(--panel)}
+.dock .front .tbline{width:18px;background:var(--acc);box-shadow:0 0 8px var(--acc)}
+.dock .tbn{position:absolute;top:2px;right:2px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:#e5484d;color:#fff;font:700 9.5px/16px var(--f-ui);text-align:center;box-shadow:0 0 0 2px var(--bg)}
 .dock .tbn.dot{min-width:9px;width:9px;height:9px;padding:0;top:5px;right:6px}
 .dock .flash{animation:tbFlash 1.4s ease-in-out 3}
 @keyframes tbFlash{50%{background:color-mix(in srgb,#ff9f43 30%,transparent)}}
-.dock .tbsep{flex:none;width:1px;height:26px;margin:0 5px;background:var(--line)}
+.dock .tbsep{flex:none;width:1px;height:24px;margin:0 6px;background:linear-gradient(transparent,var(--line),transparent)}
 .dock .tbf{position:relative;flex:none;height:44px;max-width:150px;display:flex;align-items:center;gap:7px;padding:0 11px;border:0;border-radius:10px;background:transparent;color:var(--ink);font:500 11.5px var(--f-ui);cursor:pointer}
 .dock .tbf span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dock .tbf:hover{background:color-mix(in srgb,var(--acc) 12%,transparent);color:var(--lit)}
-.dock .tbf.front{background:color-mix(in srgb,var(--acc) 18%,transparent);color:var(--lit)}
+.dock .tbf:hover{background:transparent;color:var(--lit);text-shadow:0 0 12px color-mix(in srgb,var(--acc) 60%,transparent)}
+.dock .tbf.front{background:transparent;color:var(--lit)}
 .dock .tbtools{display:flex;align-items:center;gap:3px;flex:none}
 .dock .tbi svg{width:28px;height:28px;transition:transform .15s ease}
-.dock .tbi:hover svg{transform:translateY(-2px)}
+.dock .tbi svg{filter:drop-shadow(0 3px 5px rgba(0,0,0,.45))}
 .dock .tbn.acc{background:var(--acc);color:var(--bg)}
 body.companion.barhalf{padding-bottom:86px}
 body.tbup .search{bottom:84px}
