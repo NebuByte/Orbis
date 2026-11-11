@@ -1,14 +1,17 @@
 //! The taskbar as windows of its own. With Orbis full screen, every screen gets a bar at its foot: a thin window
-//! that stays on top of everything and never takes the focus. Windows' own taskbar is set to hide itself and kept
-//! out of sight meanwhile, so a maximized window fills the whole screen. The bar floats: its window is only as wide
-//! as its icons. It slides away while a window covers its spot, leaving a thin glowing line just above the screen's
-//! edge, and comes back when the mouse touches that line or the bottom edge, or once nothing covers it any more.
-//! With no window there it simply stays. A full-screen window (a video, a game) hides it entirely, line and all, as
-//! Windows does with its own taskbar.
+//! that stays on top of everything and never takes the focus. Windows' own taskbar is left alone: the bar floats
+//! just above it (at the bottom of the screen's work area), its window only as wide as its icons. It slides away
+//! while a window covers its spot, leaving a thin glowing line, and comes back when the mouse rests on that line
+//! (or touches the bottom edge, where Windows' taskbar hides itself), or once nothing covers it any more. With no
+//! window there it simply stays. A full-screen window (a video, a game) hides it entirely, line and all, as Windows
+//! does with its own taskbar.
 //!
 //! The bar's buttons come from the main page, the way the other screens' bars always have (bar.js): this module
-//! only places the windows, hides and shows them, and gives Windows' taskbar back when Orbis leaves full screen or
-//! closes (also after a crash, at the next start).
+//! only places the windows, hides and shows them.
+//!
+//! Its windows belong to the main thread, and this module moves them from others: always with the calls that only
+//! post the change (SetWindowPos with SWP_ASYNCWINDOWPOS, ShowWindowAsync), never waiting on the main thread while
+//! holding the bars' lock - the main thread may be waiting for that lock (the pages' calls), and both would hang.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,11 +20,12 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use windows::core::{w, BOOL};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
-use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, APPBARDATA};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_SETSTATE, APPBARDATA};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindowVisible, IsZoomed,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNA, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, ShowWindowAsync, GWL_EXSTYLE, HWND_TOPMOST, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SW_HIDE, SW_SHOWNA, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
 };
 
 pub const PREFIX: &str = "bar-";
@@ -31,6 +35,11 @@ pub const MAIN: &str = "bar-main";
 const BAR: f64 = 80.0;
 /// slid away, the window is just this tall: the glowing line that says the bar is there
 const HINT: f64 = 8.0;
+/// and at most this wide (logical pixels)
+const HINT_W: f64 = 520.0;
+/// the mouse rests on the line this many checks (of 120 ms) before the bar comes back: passing over it on the way
+/// to Windows' taskbar doesn't bring it up
+const DWELL: u8 = 2;
 /// how long sliding away takes before the window shrinks to the line
 const SLIDE: Duration = Duration::from_millis(220);
 /// the width (logical pixels) a bar starts with, until its page says how wide its icons are
@@ -44,6 +53,8 @@ struct Bar {
     hwnd: isize,
     /// the screen, in real pixels
     mon: RECT,
+    /// where the bar stands: the bottom of the screen's work area (just above Windows' taskbar)
+    floor: i32,
     scale: f64,
     /// the icons' width plus a margin, in real pixels (from the page)
     width: i32,
@@ -57,6 +68,8 @@ struct Bar {
     tall: bool,
     /// the last moment something wanted it up (the mouse at the edge or over it, a menu open)
     needed: Instant,
+    /// checks in a row the mouse has been on the line
+    hover: u8,
 }
 
 static BARS: Mutex<Option<HashMap<String, Bar>>> = Mutex::new(None);
@@ -76,8 +89,8 @@ fn hwnd(v: isize) -> HWND {
 fn px(v: f64, b: &Bar) -> i32 {
     (v * b.scale).round() as i32
 }
-/// Where a bar's window goes, centred at the foot of its screen: up, the icons' width; slid away, the same width
-/// but only the line's height; with a menu open, the whole width and room above.
+/// Where a bar's window goes, centred on its screen and standing on the work area's bottom: up, the icons' width;
+/// slid away, the line's height and width; with a menu open, the whole width and room above.
 fn want_rect(b: &Bar) -> RECT {
     let mw = b.mon.right - b.mon.left;
     let (w, h) = if b.tall {
@@ -85,17 +98,29 @@ fn want_rect(b: &Bar) -> RECT {
     } else if b.shown || b.since.elapsed() < SLIDE {
         (b.width.min(mw), px(BAR, b))
     } else {
-        (b.width.min(mw), px(HINT, b))
+        (b.width.min(mw).min(px(HINT_W, b)), px(HINT, b))
     };
     let left = b.mon.left + (mw - w) / 2;
-    RECT { left, top: b.mon.bottom - h, right: left + w, bottom: b.mon.bottom }
+    RECT { left, top: b.floor - h, right: left + w, bottom: b.floor }
 }
 /// The bar's spot when up (what a window has to overlap to cover it).
 fn spot(b: &Bar) -> RECT {
     let mw = b.mon.right - b.mon.left;
     let w = b.width.min(mw);
     let left = b.mon.left + (mw - w) / 2;
-    RECT { left, top: b.mon.bottom - px(BAR, b), right: left + w, bottom: b.mon.bottom }
+    RECT { left, top: b.floor - px(BAR, b), right: left + w, bottom: b.floor }
+}
+/// The bottom of a screen's work area: the top of Windows' taskbar when it is at the bottom and stays up.
+fn floor_of(mon: &RECT) -> i32 {
+    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let centre = POINT { x: (mon.left + mon.right) / 2, y: (mon.top + mon.bottom) / 2 };
+    let ok = unsafe { GetMonitorInfoW(MonitorFromPoint(centre, MONITOR_DEFAULTTONEAREST), &mut mi) }.as_bool();
+    let work = mi.rcWork.bottom;
+    if ok && mi.rcMonitor == *mon && work > mon.top + (mon.bottom - mon.top) / 2 && work <= mon.bottom {
+        work
+    } else {
+        mon.bottom
+    }
 }
 fn inside(p: &POINT, r: &RECT) -> bool {
     p.x >= r.left && p.x < r.right && p.y >= r.top && p.y <= r.bottom
@@ -119,7 +144,7 @@ pub struct Info {
     up: bool,
 }
 #[tauri::command]
-pub fn bar_info(window: tauri::WebviewWindow) -> Option<Info> {
+pub async fn bar_info(window: tauri::WebviewWindow) -> Option<Info> {
     let label = window.label().to_string();
     let bars = BARS.lock().unwrap();
     let b = bars.as_ref()?.get(&label)?;
@@ -128,7 +153,7 @@ pub fn bar_info(window: tauri::WebviewWindow) -> Option<Info> {
 
 /// The page's icons (and a margin for their glow) take this many logical pixels across: the window fits them.
 #[tauri::command]
-pub fn bar_width(window: tauri::WebviewWindow, w: f64) {
+pub async fn bar_width(window: tauri::WebviewWindow, w: f64) {
     let label = window.label().to_string();
     let mut bars = BARS.lock().unwrap();
     let Some(b) = bars.as_mut().and_then(|m| m.get_mut(&label)) else { return };
@@ -142,7 +167,7 @@ pub fn bar_width(window: tauri::WebviewWindow, w: f64) {
 
 /// A right-click menu or the window list opens (the bar grows upward to make room) or closes.
 #[tauri::command]
-pub fn bar_tall(window: tauri::WebviewWindow, on: bool) {
+pub async fn bar_tall(window: tauri::WebviewWindow, on: bool) {
     let label = window.label().to_string();
     let mut bars = BARS.lock().unwrap();
     let Some(b) = bars.as_mut().and_then(|m| m.get_mut(&label)) else { return };
@@ -154,10 +179,16 @@ pub fn bar_tall(window: tauri::WebviewWindow, on: bool) {
     place(b);
 }
 
+/// Put a bar where it belongs (only posted to the window's thread: see the top of this file).
 fn place(b: &Bar) {
     let r = want_rect(b);
     unsafe {
-        let _ = SetWindowPos(hwnd(b.hwnd), Some(HWND_TOPMOST), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
+        let _ = SetWindowPos(hwnd(b.hwnd), Some(HWND_TOPMOST), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    }
+}
+fn show(h: isize, on: bool) {
+    unsafe {
+        let _ = ShowWindowAsync(hwnd(h), if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
     }
 }
 
@@ -180,6 +211,11 @@ fn sync_once(app: &AppHandle) {
     let want = crate::companion::main_up(app) && !crate::companion::saver_on(app);
     let monitors = if want { app.available_monitors().unwrap_or_default() } else { Vec::new() };
     let main_mon = app.get_webview_window("main").and_then(|w| w.current_monitor().ok().flatten()).map(|m| (m.position().x, m.position().y));
+    // which screen is the main window's isn't known just now (it is moving, going full screen): next time, rather
+    // than giving its bar a wrong name (its own buttons would go nowhere)
+    if want && main_mon.is_none_or(|p| !monitors.iter().any(|m| (m.position().x, m.position().y) == p)) {
+        return;
+    }
     let mut keep: HashSet<String> = HashSet::new();
     for (i, m) in monitors.iter().enumerate() {
         let (pos, size) = (m.position(), m.size());
@@ -192,13 +228,11 @@ fn sync_once(app: &AppHandle) {
         }
         let scale = m.scale_factor();
         let width = BARS.lock().unwrap().as_ref().and_then(|m| m.get(&label).map(|b| b.width)).unwrap_or((START_W * scale).round() as i32);
-        let mut b = Bar { hwnd: 0, mon, scale, width, shown: true, since: Instant::now(), full: false, empty: false, tall: false, needed: Instant::now() };
+        let mut b = Bar { hwnd: 0, mon, floor: floor_of(&mon), scale, width, shown: true, since: Instant::now(), full: false, empty: false, tall: false, needed: Instant::now(), hover: 0 };
         let Some(h) = window(app, &label, &want_rect(&b), scale) else { continue };
         b.hwnd = h;
         place(&b);
-        unsafe {
-            let _ = ShowWindow(hwnd(h), SW_SHOWNOACTIVATE);
-        }
+        show(h, true);
         BARS.lock().unwrap().get_or_insert_with(HashMap::new).insert(label, b);
     }
     // bars of screens that went away (or all of them, when Orbis leaves full screen)
@@ -215,7 +249,6 @@ fn sync_once(app: &AppHandle) {
     let handles = |f: &dyn Fn(&str) -> bool| -> HashSet<isize> { app.webview_windows().into_iter().filter(|(l, _)| f(l)).filter_map(|(_, w)| w.hwnd().ok().map(|h| h.0 as isize)).collect() };
     *OURS.lock().unwrap() = Some(handles(&|l| l == "main" || l.starts_with(crate::companion::PREFIX)));
     *SKIP.lock().unwrap() = Some(handles(&|l| l == "keyboard" || l.starts_with(PREFIX)));
-    windows_taskbar(want);
     if ON.swap(want, Ordering::SeqCst) != want {
         let _ = app.emit("bars-on", want);
     }
@@ -261,10 +294,10 @@ fn window(app: &AppHandle, label: &str, r: &RECT, scale: f64) -> Option<isize> {
     Some(h)
 }
 
-/// Orbis is closing: Windows' taskbar comes back.
+/// Orbis is closing.
 pub fn stop() {
     ON.store(false, Ordering::SeqCst);
-    windows_taskbar(false);
+    give_back();
 }
 
 // ---------- sliding away and back ----------
@@ -294,7 +327,7 @@ fn windows_front_to_back() -> Vec<Win> {
         }
         let ours = out.1.contains(&id);
         let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
-        if !ours && ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0 {
+        if !ours && ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) != 0 {
             return true.into();
         }
         let mut cloaked: u32 = 0;
@@ -353,15 +386,21 @@ fn watch(app: AppHandle) {
             let mut bars = BARS.lock().unwrap();
             let Some(map) = bars.as_mut() else { continue };
             for (label, b) in map.iter_mut() {
+                if tick % 25 == 1 {
+                    b.floor = floor_of(&b.mon); // Windows' taskbar moved, grew, or was set to hide itself
+                }
                 let front = covering(&wins, &spot(b));
                 let covered = front.is_some();
                 // a full-screen window (a video, a game): no line and no coming back at the edge, as with Windows'
                 // own taskbar
                 b.full = front.is_some_and(|w| !w.zoomed && w.r.left <= b.mon.left && w.r.top <= b.mon.top && w.r.right >= b.mon.right && w.r.bottom >= b.mon.bottom);
                 let on_screen = cur.x >= b.mon.left && cur.x < b.mon.right;
-                let at_edge = on_screen && cur.y >= b.mon.bottom - 3 && cur.y <= b.mon.bottom;
-                // over the bar, or over the line it left
-                let over = !b.full && !b.empty && inside(&cur, &want_rect(b));
+                // the screen's bottom edge, only where Windows' taskbar isn't (going to it mustn't bring this up)
+                let at_edge = on_screen && b.floor >= b.mon.bottom - 2 && cur.y >= b.mon.bottom - 3 && cur.y <= b.mon.bottom;
+                // over the bar, or resting on the line it left
+                let on = !b.full && !b.empty && inside(&cur, &want_rect(b));
+                b.hover = if on && !b.shown { b.hover.saturating_add(1) } else { 0 };
+                let over = on && (b.shown || b.hover >= DWELL);
                 if !b.full && !b.empty && (at_edge || over || b.tall) {
                     b.needed = Instant::now();
                 }
@@ -371,9 +410,7 @@ fn watch(app: AppHandle) {
                     b.since = Instant::now();
                     changes.push((label.clone(), up));
                     if up && !b.empty {
-                        unsafe {
-                            let _ = ShowWindow(hwnd(b.hwnd), SW_SHOWNOACTIVATE);
-                        }
+                        show(b.hwnd, true);
                         place(b);
                     }
                     continue;
@@ -384,9 +421,7 @@ fn watch(app: AppHandle) {
                 let mut r = RECT::default();
                 if visible != is_visible {
                     // (also: a new window's page, once ready, can hide it again)
-                    unsafe {
-                        let _ = ShowWindow(hwnd(b.hwnd), if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
-                    }
+                    show(b.hwnd, visible);
                     if visible {
                         place(b);
                     }
@@ -398,7 +433,7 @@ fn watch(app: AppHandle) {
                 } else if visible && tick % 16 == 0 {
                     // another always-on-top window may have come in front of it
                     unsafe {
-                        let _ = SetWindowPos(hwnd(b.hwnd), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                        let _ = SetWindowPos(hwnd(b.hwnd), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
                     }
                 }
             }
@@ -413,16 +448,12 @@ fn watch(app: AppHandle) {
                 let _ = app.emit_to(label.as_str(), "bar-slide", up);
             }
         }
-        if tick % 25 == 0 {
-            windows_taskbar(true); // Explorer restarted brings its taskbar back: out of sight again
-        }
     }
 }
 
 // ---------- Windows' own taskbar ----------
 const BACKUP: &str = r"Software\Orbis";
 const BACKUP_VALUE: &str = "TaskbarStateBefore";
-const ABS_AUTOHIDE: u32 = 1;
 
 fn tray_windows() -> Vec<HWND> {
     let mut v = Vec::new();
@@ -442,43 +473,29 @@ fn tray_windows() -> Vec<HWND> {
     v
 }
 
-/// While Orbis's bars are up: Windows' taskbar hides itself (so maximized windows fill the screen) and stays out of
-/// sight. Otherwise it gets its own setting back. What it was is kept in the registry until then, so a crash is
-/// mended at the next start.
-fn windows_taskbar(hide: bool) {
-    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
-    let Ok((key, _)) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(BACKUP) else { return };
-    let saved: Option<u32> = key.get_value(BACKUP_VALUE).ok();
+/// Earlier versions set Windows' taskbar to hide itself while the bars were up, keeping what it was in the
+/// registry. Orbis doesn't touch it any more: if that note is still there (a crash, a version that never got to
+/// give it back), the taskbar gets its own setting back, once.
+fn give_back() {
+    use winreg::{enums::HKEY_CURRENT_USER, enums::KEY_READ, enums::KEY_WRITE, RegKey};
+    let Ok(key) = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(BACKUP, KEY_READ | KEY_WRITE) else { return };
+    let Ok(before) = key.get_value::<u32, _>(BACKUP_VALUE) else { return };
     let trays = tray_windows();
-    let Some(main) = trays.first().copied() else { return };
-    unsafe {
-        let mut abd = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: main, ..Default::default() };
-        let now = SHAppBarMessage(ABM_GETSTATE, &mut abd) as u32;
-        if hide {
-            if saved.is_none() {
-                let _ = key.set_value(BACKUP_VALUE, &now);
-            }
-            if now & ABS_AUTOHIDE == 0 {
-                abd.lParam = LPARAM((now | ABS_AUTOHIDE) as isize);
-                SHAppBarMessage(ABM_SETSTATE, &mut abd);
-            }
-            for t in &trays {
-                if IsWindowVisible(*t).as_bool() {
-                    let _ = ShowWindow(*t, SW_HIDE);
-                }
-            }
-        } else if let Some(before) = saved {
-            abd.lParam = LPARAM(before as isize);
+    if let Some(main) = trays.first().copied() {
+        unsafe {
+            let mut abd = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: main, lParam: LPARAM(before as isize), ..Default::default() };
             SHAppBarMessage(ABM_SETSTATE, &mut abd);
             for t in &trays {
-                let _ = ShowWindow(*t, SW_SHOWNA);
+                if !IsWindowVisible(*t).as_bool() {
+                    let _ = ShowWindow(*t, SW_SHOWNA);
+                }
             }
-            let _ = key.delete_value(BACKUP_VALUE);
         }
     }
+    let _ = key.delete_value(BACKUP_VALUE);
 }
 
-/// At start: Windows' taskbar back, if Orbis didn't get to give it back last time.
+/// At start: Windows' taskbar back, if an earlier version left it hidden.
 pub fn mend() {
-    windows_taskbar(false);
+    give_back();
 }

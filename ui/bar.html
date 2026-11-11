@@ -13,7 +13,7 @@
   .dock{translate:0 0;transition:translate .2s ease}
   body.slid .dock{translate:0 calc(100% + 14px)}
   /* slid away: a thin glowing line just above the screen's edge says the bar is there (touch it to bring it back) */
-  .hint{position:fixed;left:50%;bottom:3px;width:min(70%,520px);height:2px;border-radius:2px;transform:translateX(-50%);pointer-events:none;
+  .hint{position:fixed;left:50%;bottom:3px;width:min(calc(100% - 40px),480px);height:2px;border-radius:2px;transform:translateX(-50%);pointer-events:none;
     background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--acc) 85%,transparent) 22%,var(--lit) 50%,color-mix(in srgb,var(--acc) 85%,transparent) 78%,transparent);
     filter:drop-shadow(0 0 3px var(--acc));opacity:0;transition:opacity .12s ease}
   body.slid .hint{opacity:.9;transition:opacity .3s ease .15s}

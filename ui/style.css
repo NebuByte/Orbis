@@ -614,16 +614,18 @@ body.tbfit .dock .tbf{height:calc(var(--tbh) - 11px)}
 body.tbfit .keys{display:none}
 /* the taskbar in windows of its own (on top of everything): this page leaves the strip to it */
 body.barwin .dock,body.barwin .keys{display:none}
-body.barwin .search{bottom:88px}
-body.barwin .results{bottom:138px;max-height:calc(100% - 218px)}
-body.barwin .toast{bottom:90px}
-body.barwin .lva{bottom:86px}
-body.companion.barson{padding-bottom:58px}
 body.barpage .dock{max-width:calc(100% - 40px)}
 body.tbfit .search{bottom:calc(var(--tbh) + 14px)}
 body.tbfit .results{bottom:calc(var(--tbh) + 64px);max-height:calc(100% - var(--tbh) - 144px)}
 body.tbfit .toast{bottom:calc(var(--tbh) + 16px)}
 body.tbfit .lva{bottom:calc(var(--tbh) + 12px)}
+/* the taskbar windows float just above Windows' taskbar (--wsb: its height, when it is at the bottom of the
+   screen): what sits low on the page moves above both (after the fitted rules above, so these win) */
+body.barwin .search{bottom:calc(88px + var(--wsb,0px))}
+body.barwin .results{bottom:calc(138px + var(--wsb,0px));max-height:calc(100% - 218px - var(--wsb,0px))}
+body.barwin .toast{bottom:calc(90px + var(--wsb,0px))}
+body.barwin .lva{bottom:calc(86px + var(--wsb,0px))}
+body.companion.barson{padding-bottom:calc(82px + var(--wsb,0px))}
 .dock .tbi{position:relative;flex:none;width:44px;height:44px;display:grid;place-items:center;padding:0;border:0;border-radius:10px;background:transparent;cursor:pointer}
 .dock .tbi img{width:30px;height:30px;object-fit:contain;transition:transform .18s ease,filter .18s ease;filter:drop-shadow(0 3px 5px rgba(0,0,0,.45))}
 .dock .tbi:hover,.dock .tbi.front{background:transparent}
