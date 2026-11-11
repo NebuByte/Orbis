@@ -283,10 +283,19 @@ fn watch(app: AppHandle) {
                             place(b);
                         }
                     }
-                } else if up && tick % 16 == 0 {
-                    // another always-on-top window may have come in front of it
-                    unsafe {
-                        let _ = SetWindowPos(hwnd(b.hwnd), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                } else if up {
+                    // Windows rescales a window that lands on a screen of another scale after it was placed: put
+                    // it back exactly (the page inside then has that screen's scale)
+                    let mut r = RECT::default();
+                    let h = bar_h(b);
+                    let want = RECT { left: b.mon.left, top: b.mon.bottom - h, right: b.mon.right, bottom: b.mon.bottom };
+                    if unsafe { GetWindowRect(hwnd(b.hwnd), &mut r) }.is_ok() && r != want {
+                        place(b);
+                    } else if tick % 16 == 0 {
+                        // another always-on-top window may have come in front of it
+                        unsafe {
+                            let _ = SetWindowPos(hwnd(b.hwnd), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                        }
                     }
                 }
             }
