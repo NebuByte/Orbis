@@ -1473,7 +1473,23 @@ addEventListener('keydown', e => {
   if (e.key === 'F1') { e.preventDefault(); toggleKeys(); }
   if (e.ctrlKey && e.key.toLowerCase() === 'k') { e.preventDefault(); $('q').focus(); $('q').select(); }
   if (e.ctrlKey && e.key.toLowerCase() === 'q') { e.preventDefault(); invoke('quit_app'); }
+  if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') copyFile(e);
 });
+// Ctrl+C on a result copies the file itself, as Explorer does: paste it in Explorer, an email or a chat. Text you
+// have selected (in the search box or a preview) is copied as text, as usual.
+async function copyFile(e) {
+  const t = document.activeElement, typed = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') && t.selectionStart !== t.selectionEnd;
+  if (typed || String(getSelection()).trim()) return;
+  const h = selHit || (hasQuery() ? rows[cursor] : null);
+  if (!h || !(h.node || h.path) || h.app || h.web || h.cmd || (typeof isG === 'function' && isG(h)) || h.kind === K.ROOT || h.kind === K.DRIVE) return;
+  e.preventDefault();
+  let path = hitPath(h);
+  try {
+    if (inArc(path)) path = await invoke('inside_path', { path });   // a file inside an archive: a copy taken out of it
+    await invoke('fs_clip_set', { paths: [path], cut: false });
+    toast(`Copied ${h.name || fileName(path)} · paste it anywhere`);
+  } catch (err) { toast(String(err)); }
+}
 
 // ---------------------------------------------------------------- pointer
 let drag = null, lastInput = performance.now(), pickAt = null;

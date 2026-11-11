@@ -400,6 +400,13 @@ async function mRun(it) {
   const dirs = m.paths.length && m.paths.every(mIsDir);
   if (dirs && (it.verb === 'open' || it.verb === 'explore')) { if (m.paths.length === 1) go(m.paths[0]); else { m.paths.forEach(p => newTab(p)); switchTab(tabs.length - 1); renderTabs(); } return; }
   if (dirs && it.verb === 'opennewwindow') { m.paths.forEach(p => invoke('explorer_open', { path: p }).catch(e => toast(String(e)))); return; }
+  // Copy and Cut are Orbis's own (the same as Ctrl+C / Ctrl+X): Windows' own, run from here, leaves the clipboard empty
+  if ((it.verb === 'copy' || it.verb === 'cut') && m.paths.length) {
+    await invoke('fs_clip_set', { paths: m.paths, cut: it.verb === 'cut' }).catch(e => toast(String(e)));
+    cutSet = new Set(it.verb === 'cut' ? m.paths.map(p => p.toLowerCase()) : []); refreshMarks();
+    toast(`${it.verb === 'cut' ? 'Cut' : 'Copied'} ${m.paths.length} item${m.paths.length === 1 ? '' : 's'}`);
+    return;
+  }
   let verb = '';
   try { verb = await invoke('fs_menu_run', { token: m.token, id: it.id }); } catch (e) { toast(String(e)); return; }
   if (verb === 'rename' && m.paths.length === 1) startRename(m.paths[0].replace(/\\$/, '').split('\\').pop().toLowerCase());
@@ -500,6 +507,9 @@ $('scroll').addEventListener('pointermove', e => {
   }
   if (dragging) dragOver(e);
 });
+// the browser's own drag (of a row's text or picture) would take the press over and cancel this one
+$('scroll').addEventListener('dragstart', e => e.preventDefault());
+$('scroll').addEventListener('pointercancel', () => { if (rubber) { if (rubber.el) rubber.el.remove(); rubber = null; } if (dragging || press) endDrag(); });
 $('scroll').addEventListener('pointerup', e => {
   if (rubber) { if (rubber.el) rubber.el.remove(); rubber = null; return; }
   if (dragging) { dropHere(e); return; }
