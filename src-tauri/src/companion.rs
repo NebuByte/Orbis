@@ -53,11 +53,11 @@ fn mem() -> &'static Mutex<Mem> {
     M.get_or_init(|| Mutex::new(Mem { roles: HashMap::new(), asked: String::new(), others: false }))
 }
 
-fn saver_on(app: &AppHandle) -> bool {
+pub(crate) fn saver_on(app: &AppHandle) -> bool {
     app.state::<crate::Saver>().active.load(std::sync::atomic::Ordering::SeqCst)
 }
 /// the main window is full screen and on show
-fn main_up(app: &AppHandle) -> bool {
+pub(crate) fn main_up(app: &AppHandle) -> bool {
     let Some(main) = app.get_webview_window("main") else { return false };
     crate::settings_of(app).kiosk && main.is_visible().unwrap_or(false) && !main.is_minimized().unwrap_or(true)
 }
@@ -170,6 +170,8 @@ pub fn sync(app: &AppHandle) {
             let _ = main.set_focus();
         }
     }
+    // the taskbar's own windows follow the same screens
+    crate::bars::sync(app);
 }
 
 /// Watch screens, the main window and the choice, every second and a half.

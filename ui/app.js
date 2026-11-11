@@ -1043,6 +1043,10 @@ function renderDock() {
   $('dock').innerHTML = html(g);
   tbFar.clear();
   const bars = {};
+  // this screen's bar is a window of its own (on top of everything): it gets this screen's buttons too
+  const ownBar = tbGeo.has('bar-main');
+  document.body.classList.toggle('barwin', ownBar);
+  if (ownBar) bars['bar-main'] = { html: html(g), items: Object.fromEntries([...g.tools, ...g.items, ...g.folders].map(it => [it.key, tbPack(it)])) };
   for (const [label, ws] of far) {
     const fg = tbGroup(ws, false, label + '|'), all = [...fg.tools, ...fg.items, ...fg.folders];
     all.forEach(it => tbFar.set(it.key, it));
@@ -1065,7 +1069,12 @@ function renderDock() {
 const tbGeo = new Map();                        // the other screens' views: label -> {x, y, w, h}
 let tbSent = '', tbRT = 0;
 function tbViews() {
-  try { if (!kiosk || saverOn || !document.body.classList.contains('others')) return []; } catch { return []; }
+  try { if (!kiosk || saverOn) return []; } catch { return []; }
+  // the taskbar's own windows (one per screen): this screen's is bar-main, the others are views like the
+  // other screens' pages were
+  const own = [...tbGeo].filter(([l]) => l.startsWith('bar-'));
+  if (own.length) return own.filter(([l]) => l !== 'bar-main').map(([label, g]) => ({ label, g }));
+  if (!document.body.classList.contains('others')) return [];
   const me = { x: screenX, y: screenY, w: innerWidth, h: innerHeight };
   return [...tbGeo].map(([label, g]) => ({ label, g })).filter(v => !tbInside(v.g.x + v.g.w / 2, v.g.y + v.g.h / 2, me));
 }
@@ -1080,6 +1089,8 @@ function tbSend(bars) {
   window.__TAURI__.event.emit('bar-half', { bars }).catch(() => {});
 }
 listen('bar-geo', e => { const g = e.payload; if (!g || !g.label) return; g.gone ? tbGeo.delete(g.label) : tbGeo.set(g.label, g); renderDock(); });
+// the taskbar's windows went away (Orbis out of full screen): this page's own bar again
+listen('bars-on', e => { if (!e.payload) for (const k of [...tbGeo.keys()]) if (k.startsWith('bar-')) tbGeo.delete(k); tbSent = ''; tbAsk(); });
 listen('bar-do', e => {                                         // a click on the other screen's half
   const a = e.payload || {}, it = a.key ? tbFind(a.key) : null;
   if (a.act === 'click' && it) tbClick(it, { shiftKey: !!a.shift, button: a.button || 0 });

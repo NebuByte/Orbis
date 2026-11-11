@@ -5,7 +5,8 @@
     "main",
     "companion-*",
     "explorer-*",
-    "keyboard"
+    "keyboard",
+    "bar-*"
   ],
   "permissions": [
     "core:default",

@@ -622,6 +622,14 @@ body.tbfit::after{content:"";position:fixed;left:0;right:0;bottom:0;height:var(-
     linear-gradient(180deg,color-mix(in srgb,var(--bg2) 34%,var(--bg)),var(--bg));
   box-shadow:0 -14px 34px color-mix(in srgb,var(--bg) 75%,transparent)}
 body.tbfit .keys{display:none}
+/* the taskbar in windows of its own (on top of everything): this page leaves the strip to it */
+body.barwin .dock,body.barwin .keys{display:none}
+body.barwin .search{bottom:70px}
+body.barwin .results{bottom:120px;max-height:calc(100% - 200px)}
+body.barwin .toast{bottom:72px}
+body.barwin .lva{bottom:68px}
+body.companion.barson{padding-bottom:58px}
+body.barpage .dock{max-width:calc(100% - 40px)}
 body.tbfit .search{bottom:calc(var(--tbh) + 14px)}
 body.tbfit .results{bottom:calc(var(--tbh) + 64px);max-height:calc(100% - var(--tbh) - 144px)}
 body.tbfit .toast{bottom:calc(var(--tbh) + 16px)}

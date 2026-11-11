@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Orbis taskbar</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  /* the bar's own window: transparent above the band (it grows upward while a menu is open) */
+  html,body{background:transparent!important;height:100%;overflow:hidden}
+  body{--tbh:56px}
+  body.slid .dock,body.slid::after{transform:translateY(110%)}
+  .dock,body::after{transition:transform .18s ease}
+  body.slide-in .dock,body.slide-in::after{animation:barIn .2s ease}
+  @keyframes barIn{from{transform:translateY(110%)}to{transform:none}}
+  @media (prefers-reduced-motion:reduce){.dock,body::after{transition:none}body.slide-in .dock,body.slide-in::after{animation:none}}
+</style>
+</head>
+<body class="tbfit barpage">
+<nav class="dock" id="dock" aria-label="Taskbar"></nav>
+<div class="tbpop" id="tbpop" hidden></div>
+<div class="tbmenu" id="tbmenu" role="menu" hidden></div>
+<script src="themes.js"></script>
+<script src="bar.js"></script>
+</body>
+</html>

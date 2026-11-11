@@ -626,13 +626,17 @@ listen('apps-changed', () => loadApps());
 const myLabel = window.__TAURI__.webviewWindow.getCurrentWebviewWindow().label;
 document.body.insertAdjacentHTML('beforeend', '<nav class="dock" id="dock" aria-label="Taskbar"></nav><div class="tbpop" id="tbpop" hidden></div><div class="tbmenu" id="tbmenu" role="menu" hidden></div>');
 let half = { items: {} }, geoT = 0, popFor = null, popT = 0, hideT = 0;
-const sendGeo = () => window.__TAURI__.event.emit('bar-geo', { label: myLabel, x: screenX, y: screenY, w: innerWidth, h: innerHeight }).catch(() => {});
+let barsOn = false;   // the taskbar has windows of its own: this page shows no bar
+const sendGeo = () => window.__TAURI__.event.emit('bar-geo', barsOn ? { label: myLabel, gone: true } : { label: myLabel, x: screenX, y: screenY, w: innerWidth, h: innerHeight }).catch(() => {});
+const setBarsOn = on => { barsOn = !!on; document.body.classList.toggle('barson', barsOn); if (barsOn) { $('dock').innerHTML = ''; document.body.classList.remove('barhalf'); $('tbpop').hidden = true; $('tbmenu').hidden = true; } sendGeo(); };
+listen('bars-on', e => setBarsOn(e.payload));
+invoke('bars_on').then(setBarsOn).catch(() => {});
 const barDo = a => window.__TAURI__.event.emit('bar-do', a).catch(() => {});
 listen('bar-ask', sendGeo);
 addEventListener('resize', () => { clearTimeout(geoT); geoT = setTimeout(sendGeo, 300); });
 setTimeout(sendGeo, 300);
 listen('bar-half', e => {
-  const b = ((e.payload || {}).bars || {})[myLabel], d = $('dock'), on = !!(b && b.html);
+  const b = barsOn ? null : ((e.payload || {}).bars || {})[myLabel], d = $('dock'), on = !!(b && b.html);
   half = on ? b : { items: {} };
   d.innerHTML = on ? b.html : '';
   document.body.classList.toggle('barhalf', on);
