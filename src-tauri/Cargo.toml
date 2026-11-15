@@ -47,7 +47,11 @@ windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_System_Com
   # the other screen: network speed, the busiest programs (End task), the playing track's picture
   "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Storage_Streams",
   # menu entries whose program paints its own icon
-  "Win32_UI_Controls"] }
+  "Win32_UI_Controls",
+  # quick settings: the volume, the battery, the connection, the screens' brightness (WMI, DDC/CI)
+  "Win32_Media_Audio_Endpoints", "Win32_System_Power", "Networking_Connectivity", "Win32_System_Wmi", "Win32_Devices_Display"] }
+# declaring a COM interface Windows has but doesn't publish (airplane mode): the macro wants the core crate by name
+windows-core = "0.62"
 
 [profile.release]
 opt-level = 3

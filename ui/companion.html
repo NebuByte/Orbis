@@ -16,7 +16,13 @@
     <span>ORBIS</span>
   </div>
   <div class="cclock"><b id="clock">--:--</b><span id="date"></span></div>
-  <div class="cside"><span class="cnote" id="cnote">OTHER SCREEN</span><button type="button" class="coff" id="coff" title="Orbis leaves this screen (Shift+F11 on the main screen chooses again)">TURN OFF</button></div>
+  <div class="cside"><button type="button" class="qs" id="qs" aria-haspopup="dialog" aria-expanded="false" aria-controls="qpanel" hidden></button><span class="cnote" id="cnote">OTHER SCREEN</span><button type="button" class="coff" id="coff" title="Orbis leaves this screen (Shift+F11 on the main screen chooses again)">TURN OFF</button></div>
+  <div class="qpanel" id="qpanel" role="dialog" aria-label="Quick settings" hidden>
+    <div class="qinfo" id="qinfo"></div>
+    <div class="qsec">BRIGHTNESS</div>
+    <div class="qbright" id="qbright"></div>
+    <div id="qairw"></div>
+  </div>
 </header>
 
 <main class="cgrid">
@@ -52,6 +58,7 @@
   <section class="card music" aria-labelledby="mH">
     <h2 id="mH">NOW PLAYING</h2>
     <div class="mbody" id="mbody"></div>
+    <div class="mvol" id="mvol" hidden></div>
   </section>
 
   <section class="card cnews" id="newsCard" aria-labelledby="nH">

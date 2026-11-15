@@ -345,6 +345,160 @@ $('mbody').addEventListener('click', e => {
 });
 setInterval(tickMusic, 2500);
 
+// ---------------------------------------------------------------- the volume, next to Now playing
+// The default output's volume: a slider, the speaker to mute, the wheel over it too. Asked again every few
+// seconds (the keyboard's volume keys change it as well); while dragging, one call at a time, the newest last.
+const volSvg = (level, muted) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 9.5h3.6l4.4-4v13l-4.4-4H3.5z" fill="currentColor"/>${muted
+  ? '<path d="M15.5 9.5l5 5M20.5 9.5l-5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>'
+  : (level > 0 ? '<path d="M15 9.3a4 4 0 0 1 0 5.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>' : '')
+    + (level > 50 ? '<path d="M17.8 6.6a7.8 7.8 0 0 1 0 10.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>' : '')}</svg>`;
+let vol = null, volDrag = false, volBusy = false, volWant = null;
+function renderVol() {
+  const el = $('mvol');
+  if (!vol) { el.hidden = true; return; }
+  el.hidden = false;
+  if (!el.firstChild) el.innerHTML = `<button type="button" class="mvmute" id="mvmute"></button><input type="range" class="qrange" id="mvr" min="0" max="100" step="1" aria-label="Volume"><b class="mvn" id="mvn"></b>`;
+  const r = $('mvr'), b = $('mvmute'), level = volDrag ? +r.value : vol.level;
+  b.innerHTML = volSvg(level, vol.muted); b.title = vol.muted ? 'Unmute' : 'Mute'; b.setAttribute('aria-label', b.title);
+  if (!volDrag) r.value = vol.level;
+  r.style.setProperty('--v', level + '%');
+  el.classList.toggle('muted', vol.muted);
+  $('mvn').textContent = vol.muted ? 'MUTED' : level + '%';
+}
+async function tickVol() {
+  if (saverOn || volDrag || volBusy) return;
+  try { vol = await invoke('volume_get'); } catch { vol = null; }
+  renderVol();
+}
+async function sendVol(v) {
+  volWant = v; if (volBusy) return;
+  volBusy = true;
+  while (volWant !== null) { const x = volWant; volWant = null; try { vol = (await invoke('volume_set', { level: x })) || vol; } catch { /* the device went away */ } }
+  volBusy = false; renderVol();
+}
+$('mvol').addEventListener('input', e => {
+  if (e.target.id !== 'mvr' || !vol) return;
+  volDrag = true; vol.level = +e.target.value; vol.muted = false; renderVol(); sendVol(vol.level);
+});
+$('mvol').addEventListener('change', e => { if (e.target.id === 'mvr') { volDrag = false; renderVol(); } });
+$('mvol').addEventListener('click', async e => {
+  if (!e.target.closest('#mvmute') || !vol) return;
+  try { vol = (await invoke('volume_set', { muted: !vol.muted })) || vol; } catch { /* the device went away */ }
+  renderVol();
+});
+$('mvol').addEventListener('wheel', e => {
+  if (!vol) return; e.preventDefault();
+  vol.level = Math.max(0, Math.min(100, vol.level + (e.deltaY < 0 ? 2 : -2))); vol.muted = false; renderVol(); sendVol(vol.level);
+}, { passive: false });
+tickVol(); setInterval(tickVol, 2500);
+
+// ---------------------------------------------------------------- the status at the top right, and quick settings
+// The connection Windows uses for the internet (Wi-Fi with its name and signal, Ethernet, mobile data) and the
+// battery; a click opens the details, the screens' brightness and airplane mode.
+const QI = {
+  lan: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="3" y="16" width="6" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="15" y="16" width="6" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 8v4M6 16v-4h12v4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>',
+  other: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3.5 12h17M12 3.5c2.6 2.4 3.8 5.2 3.8 8.5s-1.2 6.1-3.8 8.5c-2.6-2.4-3.8-5.2-3.8-8.5S9.4 5.9 12 3.5z" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>',
+  none: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.6 9.2a13.3 13.3 0 0 1 18.8 0M5.6 12.2a9 9 0 0 1 12.8 0M8.6 15.2a4.8 4.8 0 0 1 6.8 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" opacity=".35"/><circle cx="12" cy="18.5" r="1.4" fill="currentColor" opacity=".35"/><path d="M4 4l16 16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  air: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z" fill="currentColor"/></svg>',
+  sun: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+};
+function netSvg(n) {
+  if (n.kind === 'wifi') {
+    const b = n.bars == null ? 5 : n.bars, arc = (d, on) => `<path d="${d}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" opacity="${on ? 1 : .28}"/>`;
+    return `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="18.5" r="1.4" fill="currentColor"/>${arc('M8.6 15.2a4.8 4.8 0 0 1 6.8 0', b >= 2)}${arc('M5.6 12.2a9 9 0 0 1 12.8 0', b >= 3)}${arc('M2.6 9.2a13.3 13.3 0 0 1 18.8 0', b >= 4)}</svg>`;
+  }
+  if (n.kind === 'mobile') {
+    const b = n.bars == null ? 4 : n.bars;
+    return `<svg viewBox="0 0 24 24" aria-hidden="true">${[0, 1, 2, 3].map(i => `<rect x="${4 + i * 4.5}" y="${16 - i * 3.5}" width="3" height="${4 + i * 3.5}" rx=".8" fill="currentColor" opacity="${b > i ? 1 : .28}"/>`).join('')}</svg>`;
+  }
+  return QI[n.kind] || QI.none;
+}
+function batSvg(b) {
+  const w = Math.max(1.5, 13 * b.pct / 100);
+  return `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="7" width="17" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M21.2 10.5v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><rect x="4.5" y="9" width="${w.toFixed(1)}" height="6" rx="1.2" fill="currentColor" opacity="${b.charging ? .4 : .9}"/>${b.charging ? '<path d="M12.2 7.4l-3.4 5.2h2.7l-.9 4 3.9-5.6h-2.8z" fill="var(--lit)"/>' : ''}</svg>`;
+}
+const hmLeft = m => m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
+const netName = n => n.kind === 'wifi' ? (n.name || 'Wi-Fi') : n.kind === 'lan' ? 'Ethernet' : n.kind === 'mobile' ? (n.name || 'Mobile data') : n.kind === 'other' ? (n.name || 'Connected') : 'Offline';
+function batWords(b) {
+  const s = b.plugged ? (b.charging ? 'Charging' : b.pct >= 99 ? 'Plugged in · full' : 'Plugged in, not charging') : 'On battery' + (b.left != null ? ` · about ${hmLeft(b.left)} left` : '');
+  return s + (b.saver ? ' · battery saver on' : '');
+}
+let qs = null, qsSig = '', qsOpen = false, bright = null, airBusy = false, airErr = '';
+async function tickQuick() {
+  if (saverOn) return;
+  try { qs = await invoke('quick_status'); } catch { return; }
+  renderQs();
+  if (qsOpen) { renderQInfo(); renderAir(); }
+}
+function renderQs() {
+  const b = $('qs'), n = qs.net, bat = qs.battery;
+  const sig = JSON.stringify(qs);
+  b.hidden = false;
+  if (sig === qsSig) return;
+  qsSig = sig;
+  const low = bat && !bat.plugged && bat.pct <= 15;
+  b.innerHTML = (qs.airplane ? `<span class="qi qon">${QI.air}</span>` : '')
+    + `<span class="qi${n.internet ? '' : ' qwarn'}">${netSvg(n)}<em>${esc(netName(n))}</em></span>`
+    + (bat ? `<span class="qi${low ? ' qwarn' : ''}">${batSvg(bat)}<em>${bat.pct}%</em></span>` : '');
+  b.title = [netName(n) + (n.internet ? '' : ' · no internet'), bat ? `${bat.pct}% · ${batWords(bat)}` : '', qs.airplane ? 'Airplane mode on' : ''].filter(Boolean).join('\n');
+  b.setAttribute('aria-label', 'Quick settings: ' + b.title.replace(/\n/g, ', '));
+}
+function renderQInfo() {
+  const n = qs.net, bat = qs.battery;
+  const nTitle = n.kind === 'wifi' ? `Wi-Fi · ${n.name || 'connected'}` : n.kind === 'lan' ? 'Ethernet' + (n.name ? ' · ' + n.name : '') : n.kind === 'mobile' ? 'Mobile data' + (n.name ? ' · ' + n.name : '') : n.kind === 'other' ? (n.name || 'Connected') : 'Not connected';
+  const nSub = n.kind === 'none' ? (qs.airplane ? 'Airplane mode is on' : 'No connection to the internet') : (n.internet ? 'Connected to the internet' : 'Connected, but no internet') + (n.bars != null ? ` · signal ${n.bars} of 5` : '');
+  $('qinfo').innerHTML = `<div class="qrow${n.internet ? '' : ' qwarn'}"><i>${netSvg(n)}</i><div><b dir="auto">${esc(nTitle)}</b><small>${esc(nSub)}</small></div></div>`
+    + (bat ? `<div class="qrow${!bat.plugged && bat.pct <= 15 ? ' qwarn' : ''}"><i>${batSvg(bat)}</i><div><b>Battery · ${bat.pct}%</b><small>${esc(batWords(bat))}</small></div></div>` : '');
+}
+function renderAir() {
+  const w = $('qairw');
+  if (!qs || qs.airplane == null) { w.innerHTML = ''; return; }
+  const on = qs.airplane, sub = airBusy ? (on ? 'Turning off…' : 'Turning on…') : airErr || (on ? 'On · Wi-Fi, Bluetooth and mobile data are off' : 'Off');
+  w.innerHTML = `<button type="button" class="qair${on ? ' on' : ''}${airBusy ? ' busy' : ''}" id="qair" role="switch" aria-checked="${on}"><i>${QI.air}</i><span><b>Airplane mode</b><small>${esc(sub)}</small></span><em class="qsw" aria-hidden="true"></em></button>`;
+}
+function renderBright() {
+  const el = $('qbright');
+  if (bright === null) { el.innerHTML = '<p class="qnote">Checking the screens…</p>'; return; }
+  if (!bright.length) { el.innerHTML = '<p class="qnote">No screen here takes its brightness from Orbis.</p>'; return; }
+  el.innerHTML = bright.map(s => `<div class="qbr" data-id="${esc(s.id)}"><span>${esc(s.name)}</span><i>${QI.sun}</i><input type="range" class="qrange" min="0" max="100" step="1" value="${s.level}" style="--v:${s.level}%" aria-label="Brightness of ${esc(s.name)}"><b>${s.level}%</b></div>`).join('');
+}
+function setQs(on) {
+  qsOpen = on;
+  $('qs').setAttribute('aria-expanded', String(on));
+  $('qpanel').hidden = !on;
+  if (!on) return;
+  airErr = ''; bright = null; renderBright();
+  if (qs) { renderQInfo(); renderAir(); }
+  tickQuick();
+  invoke('brightness_get').then(v => { bright = v || []; }).catch(() => { bright = []; }).then(() => { if (qsOpen) renderBright(); });
+}
+$('qs').addEventListener('click', () => setQs(!qsOpen));
+addEventListener('mousedown', e => { if (qsOpen && !e.target.closest('#qpanel,#qs')) setQs(false); }, true);
+addEventListener('keydown', e => { if (e.key === 'Escape' && qsOpen) { setQs(false); $('qs').focus(); } });
+// brightness: while dragging, one call per screen at a time, the newest value last
+const brWant = {}, brBusy = {};
+async function sendBright(id, v) {
+  brWant[id] = v; if (brBusy[id]) return;
+  brBusy[id] = true;
+  while (brWant[id] != null) { const x = brWant[id]; brWant[id] = null; try { await invoke('brightness_set', { id, level: x }); } catch { /* the monitor didn't take it */ } }
+  brBusy[id] = false;
+}
+$('qpanel').addEventListener('input', e => {
+  const r = e.target.closest('.qbr input'); if (!r) return;
+  const row = r.closest('.qbr'); r.style.setProperty('--v', r.value + '%'); row.querySelector('b').textContent = r.value + '%';
+  const s = (bright || []).find(x => x.id === row.dataset.id); if (s) s.level = +r.value;
+  sendBright(row.dataset.id, +r.value);
+});
+$('qpanel').addEventListener('click', async e => {
+  if (!e.target.closest('#qair') || airBusy || !qs) return;
+  airBusy = true; airErr = ''; renderAir();
+  const want = !qs.airplane;
+  try { qs.airplane = await invoke('airplane_set', { on: want }); } catch (err) { airErr = String(err); }
+  airBusy = false; renderAir(); $('qair') && $('qair').focus();
+  setTimeout(tickQuick, 1500);
+});
+tickQuick(); setInterval(tickQuick, 10000);
+
 // ---------------------------------------------------------------- network, the busiest programs, eject
 let netHist = [];
 async function tickNet() {

@@ -145,6 +145,58 @@ body.companion{overflow:hidden;display:grid;grid-template-rows:auto 1fr;padding:
 .mnone svg{width:46px;height:46px;opacity:.6}
 .mnone span{font:600 13px var(--f-ui);color:var(--ink)}
 .mnone small{font:11px var(--f-ui)}
+/* the volume, under Now playing's buttons */
+.mvol{display:flex;align-items:center;gap:10px;width:100%;max-width:300px;align-self:center}
+.mvmute{flex:none;width:30px;height:30px;display:grid;place-items:center;border:0;border-radius:50%;background:transparent;color:var(--ink);cursor:pointer}
+.mvmute svg{width:20px;height:20px}
+.mvmute:hover,.mvmute:focus-visible{color:var(--lit);background:color-mix(in srgb,var(--acc) 12%,transparent)}
+.mvn{flex:none;min-width:46px;text-align:right;font:600 10px var(--f-hd);letter-spacing:.12em;color:var(--acc)}
+.mvol.muted .mvmute,.mvol.muted .mvn{color:var(--dim)}
+/* a slim slider in the theme's colours: the volume and the screens' brightness (--v: how far it is filled) */
+.qrange{flex:1;min-width:0;height:18px;margin:0;background:transparent;-webkit-appearance:none;appearance:none;cursor:pointer;--v:50%}
+.qrange::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--acc) var(--v),color-mix(in srgb,var(--line) 90%,transparent) var(--v))}
+.qrange::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;background:var(--lit);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 30%,transparent),0 0 10px color-mix(in srgb,var(--acc) 55%,transparent)}
+.qrange:focus-visible{outline:none}
+.qrange:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 3px var(--acc),0 0 10px var(--acc)}
+.mvol.muted .qrange::-webkit-slider-runnable-track{background:color-mix(in srgb,var(--line) 90%,transparent)}
+
+/* the status at the top right (the connection, the battery) and the quick settings it opens */
+.cbar{z-index:4}
+.qs{height:28px;display:flex;align-items:center;gap:12px;padding:0 12px;border:0;border-radius:14px;background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--line) 80%,transparent);cursor:pointer;transition:box-shadow .2s,color .2s}
+.qs:hover,.qs:focus-visible,.qs[aria-expanded=true]{color:var(--lit);box-shadow:inset 0 0 0 1px var(--acc);outline:none}
+.qs .qi{display:flex;align-items:center;gap:6px}
+.qs svg{width:16px;height:16px;flex:none}
+.qs em{font:600 10px var(--f-hd);letter-spacing:.1em;font-style:normal;max-width:130px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qs .qwarn{color:var(--heat)}
+.qs .qon{color:var(--acc)}
+.qpanel{position:absolute;top:calc(100% + 10px);right:0;width:330px;display:grid;gap:12px;padding:16px;border-radius:14px;background:var(--panel);backdrop-filter:blur(12px);box-shadow:inset 0 0 0 1px var(--line),0 18px 40px rgba(0,0,0,.45);z-index:5}
+.qinfo{display:grid;gap:12px}
+.qrow{display:flex;align-items:center;gap:12px;min-width:0}
+.qrow > i,.qair > i{flex:none;width:34px;height:34px;display:grid;place-items:center;border-radius:10px;background:color-mix(in srgb,var(--acc) 10%,transparent);color:var(--acc)}
+.qrow > i svg,.qair > i svg{width:20px;height:20px}
+.qrow > div{min-width:0}
+.qrow b,.qair b{display:block;font:600 13px var(--f-ui);color:var(--lit);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qrow small,.qair small{display:block;font:11px var(--f-ui);color:var(--dim)}
+.qrow.qwarn > i{color:var(--heat);background:color-mix(in srgb,var(--heat) 12%,transparent)}
+.qsec{font:700 9px var(--f-hd);letter-spacing:.24em;color:var(--dim);margin-top:2px;padding-top:12px;border-top:1px solid color-mix(in srgb,var(--line) 70%,transparent)}
+.qbright{display:grid;gap:10px}
+.qbr{display:grid;grid-template-columns:auto minmax(0,1fr) 40px;align-items:center;gap:4px 10px}
+.qbr span{grid-column:1/-1;font:11.5px var(--f-ui);color:var(--ink)}
+.qbr i{display:grid;color:var(--acc)}
+.qbr i svg{width:16px;height:16px}
+.qbr b{font:600 10px var(--f-hd);letter-spacing:.1em;color:var(--acc);text-align:right}
+.qnote{margin:0;font:11.5px var(--f-ui);color:var(--dim)}
+.qair{width:100%;display:flex;align-items:center;gap:12px;padding:10px 12px;border:0;border-radius:12px;background:color-mix(in srgb,var(--line) 35%,transparent);color:var(--ink);cursor:pointer;text-align:left}
+.qair:hover,.qair:focus-visible{outline:none;box-shadow:inset 0 0 0 1px var(--acc)}
+.qair > span{flex:1;min-width:0}
+.qair.on{background:color-mix(in srgb,var(--acc) 18%,transparent)}
+.qair.busy{opacity:.6;cursor:progress}
+/* the switch */
+.qsw{flex:none;position:relative;width:34px;height:18px;border-radius:9px;background:color-mix(in srgb,var(--line) 95%,transparent);transition:background .2s}
+.qsw::after{content:"";position:absolute;left:3px;top:3px;width:12px;height:12px;border-radius:50%;background:var(--dim);transition:transform .2s,background .2s}
+.qair.on .qsw{background:var(--acc)}
+.qair.on .qsw::after{transform:translateX(16px);background:var(--bg)}
+@media (prefers-reduced-motion:reduce){.qsw,.qsw::after,.qs{transition:none}}
 
 /* news (cnews: style.css already has a .news, the main screen's ticker) */
 .nlist{margin:0;padding:0;list-style:none;display:grid;gap:2px;overflow:auto;align-content:start}
