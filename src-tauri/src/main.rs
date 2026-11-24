@@ -404,6 +404,11 @@ fn now() -> i64 {
 fn get(s: &Shared) -> Result<Arc<Index>, String> {
     s.idx.read().unwrap().clone().ok_or_else(|| "index not ready yet".into())
 }
+/// The file index as it is now (None while the first one is still being built).
+#[allow(dead_code)]
+pub(crate) fn index_now(app: &AppHandle) -> Option<Arc<Index>> {
+    get(&app.state::<Shared>()).ok()
+}
 
 // ---------------------------------------------------------------- window: kiosk or windowed
 

@@ -194,40 +194,41 @@ fn fts_query(q: &str) -> Option<String> {
 /// Documents that contain these exact words or numbers, best first.
 #[tauri::command]
 pub async fn exact_search(q: String, limit: usize) -> Result<TextOut, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let t = Instant::now();
-        let Some(fq) = fts_query(&q) else { return Ok(TextOut { total: 0, ms: 0.0, hits: Vec::new() }) };
-        if !db_path().exists() {
-            return Ok(TextOut { total: 0, ms: 0.0, hits: Vec::new() });
-        }
-        let db = Connection::open_with_flags(db_path(), OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|e| e.to_string())?;
-        let _ = db.busy_timeout(Duration::from_millis(800));
-        let total: usize = db
-            .query_row("select count(*) from (select 1 from docs where docs match ?1 limit 5000)", [&fq], |r| r.get::<_, i64>(0))
-            .map(|n| n as usize)
-            .unwrap_or(0);
-        let mut st = db
-            .prepare("select f.path, f.mtime, f.size, snippet(docs, 0, char(1), char(2), '…', 16) from docs join files f on f.id = docs.rowid where docs match ?1 order by rank limit ?2")
-            .map_err(|e| e.to_string())?;
-        let hits = st
-            .query_map(rusqlite::params![fq, limit.clamp(1, 200) as i64], |r| {
-                let path: String = r.get(0)?;
-                Ok(TextHit {
-                    name: crate::archives::display_name(&path).to_string(),
-                    mtime: r.get::<_, i64>(1)? as u32,
-                    size: r.get::<_, i64>(2)? as u64,
-                    snip: r.get::<_, String>(3)?.split_whitespace().collect::<Vec<_>>().join(" "),
-                    path,
-                })
+    tauri::async_runtime::spawn_blocking(move || exact(&q, limit)).await.map_err(|e| e.to_string())?
+}
+
+/// The same, for Orbis itself (from a thread that may wait).
+pub(crate) fn exact(q: &str, limit: usize) -> Result<TextOut, String> {
+    let t = Instant::now();
+    let Some(fq) = fts_query(q) else { return Ok(TextOut { total: 0, ms: 0.0, hits: Vec::new() }) };
+    if !db_path().exists() {
+        return Ok(TextOut { total: 0, ms: 0.0, hits: Vec::new() });
+    }
+    let db = Connection::open_with_flags(db_path(), OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|e| e.to_string())?;
+    let _ = db.busy_timeout(Duration::from_millis(800));
+    let total: usize = db
+        .query_row("select count(*) from (select 1 from docs where docs match ?1 limit 5000)", [&fq], |r| r.get::<_, i64>(0))
+        .map(|n| n as usize)
+        .unwrap_or(0);
+    let mut st = db
+        .prepare("select f.path, f.mtime, f.size, snippet(docs, 0, char(1), char(2), '…', 16) from docs join files f on f.id = docs.rowid where docs match ?1 order by rank limit ?2")
+        .map_err(|e| e.to_string())?;
+    let hits = st
+        .query_map(rusqlite::params![fq, limit.clamp(1, 200) as i64], |r| {
+            let path: String = r.get(0)?;
+            Ok(TextHit {
+                name: crate::archives::display_name(&path).to_string(),
+                mtime: r.get::<_, i64>(1)? as u32,
+                size: r.get::<_, i64>(2)? as u64,
+                snip: r.get::<_, String>(3)?.split_whitespace().collect::<Vec<_>>().join(" "),
+                path,
             })
-            .map_err(|e| e.to_string())?
-            .filter_map(Result::ok)
-            .filter(|h| crate::archives::exists(&h.path))
-            .collect();
-        Ok(TextOut { total, ms: t.elapsed().as_secs_f32() * 1000.0, hits })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+        })
+        .map_err(|e| e.to_string())?
+        .filter_map(Result::ok)
+        .filter(|h| crate::archives::exists(&h.path))
+        .collect();
+    Ok(TextOut { total, ms: t.elapsed().as_secs_f32() * 1000.0, hits })
 }
 
 #[cfg(test)]
