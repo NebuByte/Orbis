@@ -96,7 +96,7 @@
       <div class="glsec"><h5 class="glh5">WHAT IT IS</h5>${r(`<div class="glmix">${f.byKind.map(([k, n]) => `<i style="flex:${n / allN};background:${KIND_TINT[k]}" title="${k}: ${n}"></i>`).join('')}</div><div class="gllegend">${f.byKind.map(([k, n]) => `<span><i style="background:${KIND_TINT[k]}"></i>${k} <b>${num(n)}</b></span>`).join('')}</div>`)}</div>` : ''}
       ${list.length ? `<div class="glsec glcols"><div><h5 class="glh5">BEST MATCHES</h5><div class="glrows">${list.slice(0, 5).map((h, i) => rowHtml(h, i, true)).join('')}</div></div>
         ${f.places.length ? `<div><h5 class="glh5">WHERE IT IS</h5>${r(`<div class="glplaces">${f.places.map(([p, n]) => `<button type="button" class="glplace" data-glplace="${esc(p)}" title="${esc(p)}"><span dir="auto">${esc(shortPath(p))}</span><b>${num(n)}</b></button>`).join('')}</div>`)}</div>` : ''}</div>` : ''}
-      ${!sum && !list.length ? `<div class="glnone">${G.wikiFor === pq.text || !wikiOn() ? 'Nothing found for this, on this PC or on Wikipedia.' : 'Looking…'}</div>` : ''}
+      ${!sum && !list.length ? `<div class="glnone">${!wikiOn() || pq.filters || pq.only ? 'Nothing found for this on this PC.' + (wikiOn() ? '' : ' Press WIKIPEDIA to look it up there.') : G.wikiFor === pq.text ? 'Nothing found for this, on this PC or on Wikipedia.' : 'Looking…'}</div>` : ''}
     </div></div>`;
   }
   function rowHtml(h, i, brief) {

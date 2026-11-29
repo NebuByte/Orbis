@@ -504,7 +504,13 @@ pub fn resolve(path: &str) -> Result<PathBuf, String> {
     let dir = temp_root().join(format!("{h:016x}"));
     // the archive chooses the name: "C:x", "..", odd characters can't take the copy out of its folder
     let leaf: String = display_name(path).chars().map(|c| if c == ':' || c == '\\' || c == '/' || c.is_control() || "<>\"|?*".contains(c) { '_' } else { c }).collect();
-    let leaf = if leaf.trim_matches(['.', ' ']).is_empty() { "file".to_string() } else { leaf };
+    let leaf = leaf.trim_end_matches(['.', ' ']).to_string();
+    let leaf = if leaf.trim_start_matches(['.', ' ']).is_empty() { "file".to_string() } else { leaf };
+    // nor a name Windows takes for a device (CON, NUL, COM1, LPT1, "nul.pdf" on Windows 10)
+    let stem = leaf.split('.').next().unwrap_or("").trim_end_matches(' ').to_uppercase();
+    let device = ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str())
+        || ((stem.starts_with("COM") || stem.starts_with("LPT")) && stem.chars().count() == 4 && stem.chars().nth(3).is_some_and(|c| c.is_ascii_digit() || "¹²³".contains(c)));
+    let leaf = if device { format!("_{leaf}") } else { leaf };
     let file = dir.join(&leaf);
     if file.parent() != Some(dir.as_path()) {
         return Err("This file's name inside the archive can't be used.".into());

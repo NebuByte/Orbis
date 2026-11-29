@@ -198,8 +198,9 @@ Orbis has no telemetry, no account and no cloud service. It goes online only:
 - with **Wikipedia** turned on (its chip on the search board, off until you press it): that search's words go
   to wikipedia.org to find the article;
 - with **Music pictures from YouTube** turned on (Settings › On screen, off until you turn it on): the title
-  and artist of music playing in a browser go to youtube.com to find its full-size picture. The file index, the document index, settings and icons stay in
-`%LOCALAPPDATA%\Orbis`.
+  and artist of music playing in a browser go to youtube.com to find its full-size picture.
+
+The file index, the document index, settings and icons stay in `%LOCALAPPDATA%\Orbis`.
 
 ## Keys
 
