@@ -35,6 +35,12 @@ fn read() -> windows::core::Result<NowPlaying> {
     })
 }
 
+/// The setting "Music pictures from YouTube" (off until turned on: the song's title goes to youtube.com).
+static WEB_ART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn set_web_art(on: bool) {
+    WEB_ART.store(on, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// The playing track's picture (album art, a video's thumbnail) as a data URL, "" when it has none.
 #[tauri::command]
 pub async fn now_playing_art() -> String {
@@ -48,7 +54,7 @@ fn art() -> windows::core::Result<String> {
     // a browser hands Windows a small copy of the picture (150 px wide): for a YouTube video or song, its own
     // full-size thumbnail instead, found by its title
     let source = session.SourceAppUserModelId()?.to_string().to_lowercase();
-    if ["brave", "chrome", "msedge", "firefox", "opera", "vivaldi"].iter().any(|b| source.contains(b)) {
+    if WEB_ART.load(std::sync::atomic::Ordering::SeqCst) && ["brave", "chrome", "msedge", "firefox", "opera", "vivaldi"].iter().any(|b| source.contains(b)) {
         let (title, artist) = (props.Title()?.to_string(), props.Artist()?.to_string());
         if let Some(big) = youtube_art(&title, &artist) {
             return Ok(big);

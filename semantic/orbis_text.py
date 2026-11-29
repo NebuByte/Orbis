@@ -174,6 +174,31 @@ def status(**kw):
     os.replace(DATA / 'text.status.tmp.json', DATA / 'text.status.json')
 
 
+def ensure_xlrd():
+    """Engines installed by Orbis 1.0 lack xlrd (old .xls files): it is added once, with the engine's own uv.
+    Returns (usable, just_added)."""
+    try:
+        import xlrd  # noqa: F401
+        return True, False
+    except ImportError:
+        pass
+    import subprocess
+    eng = Path(sys.executable).resolve().parents[2]
+    uv = eng / 'bin' / 'uv.exe'
+    if not uv.exists():
+        return False, False
+    env = dict(os.environ, UV_CACHE_DIR=str(eng / 'uv-cache'), UV_PYTHON_INSTALL_DIR=str(eng / 'python'), UV_NO_PROGRESS='1')
+    try:
+        subprocess.run([str(uv), 'pip', 'install', '--python', sys.executable, 'xlrd'], env=env, timeout=600,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000)
+        import importlib
+        importlib.invalidate_caches()
+        import xlrd  # noqa: F401,F811
+        return True, True
+    except Exception:
+        return False, False
+
+
 def index(listfile):
     import msvcrt
     ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x40)   # IDLE: workers inherit it
@@ -197,6 +222,11 @@ def index(listfile):
         db.execute('delete from files where id=?', (i,))
     db.commit()
     todo = [(p, m, s) for p, (m, s) in want.items() if p not in have or have[p][1:] != (m, s)]
+    xls_ok, xls_new = ensure_xlrd()
+    if xls_new:     # read as empty before xlrd was there: read them again
+        todo += [(p, m, s) for p, (m, s) in want.items() if p.lower().endswith('.xls') and p in have and have[p][1:] == (m, s)]
+    elif not xls_ok:  # can't read them yet: not recorded, so they are tried again next time
+        todo = [t for t in todo if not t[0].lower().endswith('.xls')]
     total = db.execute('select count(*) from files').fetchone()[0]
     built = json.loads((DATA / 'text.status.json').read_text('utf-8')).get('built', 0) if (DATA / 'text.status.json').exists() else 0
     print(json.dumps({'kept': len(want) - len(todo), 'todo': len(todo), 'gone': len(gone)}), flush=True)

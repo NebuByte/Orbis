@@ -5,7 +5,8 @@ folders, a slowly turning 3D globe, and finds anything on them by name, or by *d
 when you don't remember the name. It also launches your apps, answers questions from your documents,
 listens to voice commands, does quick sums and runs Windows commands, all from one search box.
 
-Everything runs on your PC. Orbis sends nothing anywhere.
+Everything runs on your PC. Orbis has no telemetry and sends nothing about your files; the few online
+look-ups it can make are listed under [Privacy](#privacy), and the ones that send words you typed are off until you turn them on.
 
 ![Orbis: your drives as a turning globe of folders](docs/screenshots/globe.jpg)
 
@@ -19,8 +20,9 @@ Everything runs on your PC. Orbis sends nothing anywhere.
    click **More info → Run anyway**.
 3. Orbis opens, looks at your PC, suggests settings, and maps your drives. Start typing.
 
-The optional extras (search by meaning, voice) are switched on from the palette menu, top right, and
-download what they need the first time. Nothing else to install.
+The optional extras (search by meaning, exact text inside documents, faces in photos, voice) are switched on
+from the palette menu, top right, and download what they need the first time. Exact text and faces use the
+search-by-meaning engine, so that one comes first. Nothing else to install.
 
 ## What it does
 
@@ -46,6 +48,8 @@ Boost), otherwise on the Intel GPU or the processor.
 
 ### Exact text inside documents
 
+(It uses the search-by-meaning engine, so turn that on first: the same engine reads the documents.)
+
 Type a serial number, an invoice number or a part code (anything with digits), or "words in quotes", and
 Orbis also looks for it **inside** your documents: every PDF page, every Excel cell (numbers too, old `.xls`
 included), Word, PowerPoint and text files, wherever they are on the map. The matching documents come first
@@ -63,7 +67,7 @@ installers' payloads, zipped code projects) are remembered as archives only, wit
 
 ### Faces in photos
 
-Turn on **Faces in photos** in the settings (a ~40 MB download) and Orbis looks at the photos in your folders
+Turn on **Faces in photos** in the settings (it needs search by meaning first, then a ~40 MB download) and Orbis looks at the photos in your folders
 in the background: it finds the faces and groups the same person together. In **People** you name a group once
 ("That's me" for yourself; the same name on two groups joins them) and that person's new photos join by
 themselves. Then search `photos of me`, a name, or `me and Sara`, and their photos come up as pictures. Faces
@@ -164,7 +168,8 @@ it is minimised or covered.
 - Windows 10 (1809 or later) or Windows 11, 64-bit Intel or AMD
 - Microsoft Edge WebView2 Runtime: already part of Windows 11 and of up-to-date Windows 10; the
   installer adds it if it is missing
-- For search by meaning: 8 GB of RAM or more and about 1.1 GB of disk. An Intel NPU or Intel GPU
+- For search by meaning, and for exact text and faces, which use the same engine: 8 GB of RAM or more and
+  about 1.1 GB of disk (faces add about 40 MB). An Intel NPU or Intel GPU
   makes it faster, but any 64-bit processor works
 - For voice: a microphone and about 250 MB of disk
 
@@ -186,9 +191,14 @@ is installed system-wide and no system Python is needed.
 
 ## Privacy
 
-Orbis has no telemetry, no account and no cloud service. It goes online only to download the optional
-search engine and voice model (from GitHub, PyPI and Hugging Face) and, if you turn the news ticker on,
-to read the feeds you chose. The file index, the document index, settings and icons stay in
+Orbis has no telemetry, no account and no cloud service. It goes online only:
+
+- to download the optional search engine, voice model and face models (from GitHub, PyPI and Hugging Face);
+- to read the news feeds you chose, if the news is on;
+- with **Wikipedia** turned on (its chip on the search board, off until you press it): that search's words go
+  to wikipedia.org to find the article;
+- with **Music pictures from YouTube** turned on (Settings › On screen, off until you turn it on): the title
+  and artist of music playing in a browser go to youtube.com to find its full-size picture. The file index, the document index, settings and icons stay in
 `%LOCALAPPDATA%\Orbis`.
 
 ## Keys

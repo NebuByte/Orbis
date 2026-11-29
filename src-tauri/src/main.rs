@@ -129,9 +129,14 @@ struct Settings {
     /// start with Windows (the Run key is the switch; this remembers it, so it can be put back)
     #[serde(default)]
     autostart: Option<bool>,
-    /// the on-screen keyboard may appear (it still takes a touch screen, and a touch on a text box)
-    #[serde(default = "yes")]
+    /// the on-screen keyboard may appear (it still takes a touch screen, and a touch on a text box). Off until
+    /// turned on: while on, Windows' own touch keyboard is told not to appear
+    #[serde(default)]
     touch_keyboard: bool,
+    /// the music card may look up a browser's song on YouTube for its full-size picture (the title goes to
+    /// youtube.com); off until turned on
+    #[serde(default)]
+    web_art: bool,
     /// when Windows starts Orbis, stay in the tray instead of opening full screen
     #[serde(default)]
     tray_start: bool,
@@ -817,7 +822,9 @@ extern "system" {
 /// Windows' own "On resume, display logon screen" stays off while Orbis is the screen saver: Orbis.scr hands
 /// over to the open Orbis and ends at once, and Windows would lock right then. Orbis locks when its screen
 /// saver ends instead (saver_lock).
-fn apply_screensaver(on: bool, minutes: u32) -> Result<(), String> {
+/// Returns true when Windows was asking for the password on resume before Orbis became the screen saver: the
+/// caller turns on Orbis's own lock (saver_lock) then, so the PC is never less locked than it was.
+fn apply_screensaver(on: bool, minutes: u32) -> Result<bool, String> {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
     let (k, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(DESKTOP_KEY).map_err(|e| e.to_string())?;
     let ours = saver_file().display().to_string();
@@ -825,9 +832,12 @@ fn apply_screensaver(on: bool, minutes: u32) -> Result<(), String> {
     let current: String = k.get_value("SCRNSAVE.EXE").unwrap_or_default();
     let is_ours = current.eq_ignore_ascii_case(&ours);
     let mut active = on;
+    let mut was_secure = false;
     if on {
         if !is_ours {
-            let before = serde_json::json!({ "exe": current, "active": k.get_value::<String, _>("ScreenSaveActive").unwrap_or_default(), "secure": k.get_value::<String, _>("ScreenSaverIsSecure").unwrap_or_default() });
+            let secure = k.get_value::<String, _>("ScreenSaverIsSecure").unwrap_or_default();
+            was_secure = secure == "1";
+            let before = serde_json::json!({ "exe": current, "active": k.get_value::<String, _>("ScreenSaveActive").unwrap_or_default(), "secure": secure });
             let _ = std::fs::write(&prev_file, before.to_string());
         }
         refresh_saver_file();
@@ -845,10 +855,13 @@ fn apply_screensaver(on: bool, minutes: u32) -> Result<(), String> {
             active = before["active"].as_str() == Some("1");
         }
         k.set_value("ScreenSaveActive", &if active { "1" } else { "0" }).map_err(|e| e.to_string())?;
-        let _ = k.set_value("ScreenSaverIsSecure", &if before["secure"].as_str() == Some("1") { "1" } else { "0" });
+        // put back only what was kept (a record from an older version may not have it: then Windows' value stays)
+        if let Some(sec) = before["secure"].as_str().filter(|v| !v.is_empty()) {
+            let _ = k.set_value("ScreenSaverIsSecure", &sec);
+        }
         let _ = std::fs::remove_file(&prev_file);
     } else {
-        return Ok(()); // someone picked another screen saver since: leave it alone
+        return Ok(false); // someone picked another screen saver since: leave it alone
     }
     // tell Windows now (SPI_SETSCREENSAVEACTIVE, SPI_SETSCREENSAVETIMEOUT; send the change)
     unsafe {
@@ -858,7 +871,7 @@ fn apply_screensaver(on: bool, minutes: u32) -> Result<(), String> {
             SystemParametersInfoW(0x0077, 0, std::ptr::null_mut(), 2); // SPI_SETSCREENSAVESECURE
         }
     }
-    Ok(())
+    Ok(was_secure)
 }
 
 // ---------------------------------------------------------------- indexing
@@ -1422,12 +1435,13 @@ fn update_settings(patch: serde_json::Value, app: AppHandle) -> Result<Settings,
             o.insert(k.clone(), val.clone());
         }
     }
-    let after: Settings = serde_json::from_value(v).map_err(|e| e.to_string())?;
+    let mut after: Settings = serde_json::from_value(v).map_err(|e| e.to_string())?;
     {
         let mut w = st.write().unwrap();
         *w = after.clone();
         save_settings(&w);
     }
+    media::set_web_art(after.web_art);
     if after.live != before.live || after.drives != before.drives {
         watch::stop(&app);
         if after.live {
@@ -1450,7 +1464,13 @@ fn update_settings(patch: serde_json::Value, app: AppHandle) -> Result<Settings,
         }
     }
     if after.saver != before.saver || (after.saver && after.saver_minutes != before.saver_minutes) {
-        apply_screensaver(after.saver, after.saver_minutes)?;
+        if apply_screensaver(after.saver, after.saver_minutes)? && !after.saver_lock {
+            // Windows asked for the password on resume: Orbis's screen saver locks too
+            after.saver_lock = true;
+            let mut w = st.write().unwrap();
+            w.saver_lock = true;
+            save_settings(&w);
+        }
     }
     sync_tray(&app);
     if !after.semantic || after.sem_device != before.sem_device {
@@ -1808,7 +1828,9 @@ fn restore_windows_settings(app: &AppHandle) {
     if s.saver {
         let current: String = RegKey::predef(HKEY_CURRENT_USER).open_subkey(DESKTOP_KEY).and_then(|k| k.get_value("SCRNSAVE.EXE")).unwrap_or_default();
         if current.is_empty() {
-            let _ = apply_screensaver(true, s.saver_minutes);
+            if apply_screensaver(true, s.saver_minutes).unwrap_or(false) {
+                s.saver_lock = true;
+            }
         } else if !current.eq_ignore_ascii_case(&saver_file().display().to_string()) {
             s.saver = false;
         } else {
@@ -1952,6 +1974,7 @@ fn main() {
             let h = app.handle().clone();
             bars::mend(); // Windows' taskbar back, if Orbis didn't get to give it back last time
             keyboard::init(&h);
+            media::set_web_art(h.state::<RwLock<Settings>>().read().unwrap().web_art);
             keyboard::apply(keyboard_wanted(&h));
             *app.state::<Shared>().moves.write().unwrap() = load_moves();
             app.state::<apps::Apps>().load_cached();

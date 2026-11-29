@@ -15,7 +15,8 @@
   </section>`);
   const zoomEl = mount('<div class="glzoom" id="glzoom" hidden><img id="glzi" alt=""><div class="glzcap" id="glzc"></div></div>');
   const G = { drawn: {}, quiet: 0, open: false, q: '', page: 0, pages: [], frames: [], wiki: null, wikiFor: '', sig: '', timer: 0, pics: [], zoom: null, seq: 0, list: [] };
-  const wikiOn = () => { try { return localStorage.getItem('orbisBoardWiki') !== 'off'; } catch { return true; } };
+  // the Wikipedia article on the board: off until its chip turns it on (the search's words go to wikipedia.org)
+  const wikiOn = () => { try { return localStorage.getItem('orbisBoardWiki') === 'on'; } catch { return false; } };
   const pathsOf = h => { try { return hitPath(h); } catch { return ''; } };
   const extLower = h => (h.name || '').includes('.') ? h.name.split('.').pop().toLowerCase() : '';
   const isFolder = h => h.kind === K.DIR || h.kind === K.TOOL || h.kind === K.DRIVE;

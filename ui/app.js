@@ -2165,6 +2165,7 @@ function renderPrefs() {
   document.querySelectorAll('[data-svmin]').forEach(b => b.setAttribute('aria-pressed', String(S.saver ? +b.dataset.svmin === S.saver_minutes : b.dataset.svmin === '0')));
   renderFeeds(); renderVoicePrefs(); renderTextPref();
   $('plive').setAttribute('aria-pressed', String(!!S.live));
+  $('pwebart').setAttribute('aria-pressed', String(!!S.web_art));
   $('psem').setAttribute('aria-pressed', String(!!(S.semantic && e.available)));
   $('psem').disabled = !caps.sem && !S.semantic; $('psem').title = caps.sem ? '' : caps.why.sem;
   $('psem').textContent = 'Search by meaning' + (e.installing ? ' · installing…' : !e.available ? ' · install' : '');
@@ -2365,7 +2366,9 @@ async function renderKbPref() {
   b.hidden = i.touch < 1;
   b.setAttribute('aria-pressed', i.enabled);
 }
-$('pkb').onclick = async () => { await setPrefs({ touch_keyboard: !setting('touch_keyboard', true) }); renderKbPref(); };
+$('pkb').onclick = async () => { await setPrefs({ touch_keyboard: !setting('touch_keyboard', false) }); renderKbPref(); };
+// music pictures from YouTube: a browser's song gets its full-size picture (its title goes to youtube.com)
+$('pwebart').onclick = () => setPrefs({ web_art: !setting('web_art', false) });
 setInterval(renderKbPref, 5000);
 renderKbPref();
 $('pcap').onclick = e => { if (e.target.id === 'pretry') { setPrefs({ perf_cap: 0 }).then(() => { computeCaps(); toast('Orbis will try the smoother settings again'); }); } };

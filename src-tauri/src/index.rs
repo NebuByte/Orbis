@@ -135,7 +135,7 @@ impl Skip {
     }
 }
 
-/// Lowercase + Arabic-aware folding so "مؤسسة" finds "موسسه", "Daw_Alfada" finds "daw alfada".
+/// Lowercase + Arabic-aware folding so "مؤسسة" finds "موسسه", "Acme_Trading" finds "acme trading".
 pub fn normalize(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
     for ch in s.chars() {

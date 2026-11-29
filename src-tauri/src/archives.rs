@@ -502,7 +502,13 @@ pub fn resolve(path: &str) -> Result<PathBuf, String> {
         h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
     }
     let dir = temp_root().join(format!("{h:016x}"));
-    let file = dir.join(display_name(path));
+    // the archive chooses the name: "C:x", "..", odd characters can't take the copy out of its folder
+    let leaf: String = display_name(path).chars().map(|c| if c == ':' || c == '\\' || c == '/' || c.is_control() || "<>\"|?*".contains(c) { '_' } else { c }).collect();
+    let leaf = if leaf.trim_matches(['.', ' ']).is_empty() { "file".to_string() } else { leaf };
+    let file = dir.join(&leaf);
+    if file.parent() != Some(dir.as_path()) {
+        return Err("This file's name inside the archive can't be used.".into());
+    }
     if file.metadata().is_ok_and(|m| m.len() > 0) {
         return Ok(file);
     }
